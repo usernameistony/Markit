@@ -46,4 +46,4 @@ Markit 不收集任何人的数据，包括儿童。
 
 ## 联系
 
-对本政策有疑问，请在 <https://github.com/TonyT1226/MDPreview/issues> 提交 issue。
+对本政策有疑问，请在 <https://github.com/usernameistony/MDPreview/issues> 提交 issue。

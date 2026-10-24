@@ -210,7 +210,7 @@ md-reader/
 
 ## 9. 路线图（Roadmap）
 
-### v1.2 — ✅ 导出 PDF / 打印、外部修改热重载、字符串收敛（见 [Release v1.2.0](https://github.com/TonyT1226/MDPreview/releases/tag/v1.2.0)）
+### v1.2 — ✅ 导出 PDF / 打印、外部修改热重载、字符串收敛（见 [Release v1.2.0](https://github.com/usernameistony/MDPreview/releases/tag/v1.2.0)）
 
 ### v1.3 — ✅ 阅读区重写 + 国际化 + 偏好设置
 
@@ -225,7 +225,7 @@ md-reader/
 | **1.3.7 无障碍** (G9) | 见 §6。 |
 | **1.3.8 发布物** | `README.md`（英文）+ `README.zh-Hans.md`。签名公证未做（没有 Developer ID）。 |
 
-### v1.4 — ✅ 编辑体验（随 [Release v1.5.0](https://github.com/TonyT1226/MDPreview/releases/tag/v1.5.0) 发布，没有单独的 1.4.0）
+### v1.4 — ✅ 编辑体验（随 [Release v1.5.0](https://github.com/usernameistony/MDPreview/releases/tag/v1.5.0) 发布，没有单独的 1.4.0）
 
 | 项 | 落地内容 |
 | :-- | :-- |
@@ -237,7 +237,7 @@ md-reader/
 
 实现上，快捷格式 / 续写 / 缩进的规则都在 `MarkdownEditing`（文本 + 选区 → 一次替换），编辑器用 `shouldChangeText` 应用，保证一次撤销；输入法组字时一律不介入。
 
-### v1.5 — ✅ 性能与热重载（见 [Release v1.5.0](https://github.com/TonyT1226/MDPreview/releases/tag/v1.5.0)）
+### v1.5 — ✅ 性能与热重载（见 [Release v1.5.0](https://github.com/usernameistony/MDPreview/releases/tag/v1.5.0)）
 
 | 项 | 落地内容 |
 | :-- | :-- |

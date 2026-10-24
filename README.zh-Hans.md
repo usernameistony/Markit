@@ -106,7 +106,7 @@ App 在沙盒里运行，显示本地图片、打开链接的文件前，会请�
 从 [Mac App Store](https://apps.apple.com/app/id6821136481) 安装 Markit，免费。
 
 > **备注：** 从 v2.0 起，Markit 只通过 App Store 发布，GitHub Releases 不再提供 DMG。
-> 旧的 MDPreview DMG（v1.5.0 及更早）仍在 [Releases](https://github.com/TonyT1226/MDPreview/releases) 里，
+> 旧的 MDPreview DMG（v1.5.0 及更早）仍在 [Releases](https://github.com/usernameistony/MDPreview/releases) 里，
 > 但没有公证，也不再更新。用过 MDPreview 的话，装好 Markit 后删掉 `MDPreview.app`，
 > 这样访达会用 Markit 的快速查看扩展。
 
@@ -118,7 +118,7 @@ Finder 预览扩展在 App 放进「应用程序」并打开过一次后生效�
 需要完整版 Xcode 16+ 和 [XcodeGen](https://github.com/yonaskolb/XcodeGen)。
 
 ```bash
-git clone https://github.com/TonyT1226/MDPreview.git
+git clone https://github.com/usernameistony/MDPreview.git
 cd MDPreview
 
 swift test                    # 跑核心库的单元测试
