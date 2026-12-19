@@ -55,6 +55,24 @@
         }
       }
     },
+    "detailsDefaultSummary": {
+      "comment": "Title of a collapsible <details> block that has no <summary>",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Details"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "详细信息"
+          }
+        }
+      }
+    },
     "dismiss": {
       "comment": "VoiceOver label of a banner close button",
       "extractionState": "manual",

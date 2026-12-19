@@ -96,6 +96,7 @@ struct ReaderTextRepresentable: NSViewRepresentable {
         textView.delegate = c
         textView.onToggleTask = { line, checked in c.parent?.onToggleTask(line, checked) }
         textView.onPlainClick = { [weak c] point in c?.plainClick(at: point) }
+        textView.onToggleDetails = { [weak c] key in c?.toggleDetails(key) }
 
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(c, selector: #selector(Coordinator.boundsChanged(_:)),
@@ -143,11 +144,22 @@ struct ReaderTextRepresentable: NSViewRepresentable {
         private var lastReportedHeading: String?
         /// 与 `textView.pieces.blocks` 对应的源码行范围
         var blockLines: [SourceLineRange] = []
+        /// 用户点过的 `<details>`：这些 key 的展开状态与源码相反（2.1.8）
+        private(set) var flippedDetails: Set<String> = []
+        private var lastBlocks: [MarkdownBlock] = []
+
+        func toggleDetails(_ key: String) {
+            flippedDetails.formSymmetricDifference([key])
+            guard let style = lastStyle else { return }
+            renderIfNeeded(blocks: lastBlocks, style: style, baseURL: lastBaseURL)
+        }
 
         /// 返回这次是否真的更新了文本
         @discardableResult
         func renderIfNeeded(blocks: [MarkdownBlock], style: ReaderStyle, baseURL: URL?, force: Bool = false) -> Bool {
             guard let textView, let storage = textView.textStorage else { return false }
+            lastBlocks = blocks
+            let blocks = flippedDetails.isEmpty ? blocks : blocks.map { $0.applyingDetailsToggles(flippedDetails) }
             let styleChanged = lastStyle != style
             let rerenderAll = force || styleChanged || lastBaseURL != baseURL
             if !rerenderAll, textView.pieces.blocks == blocks { return false }
@@ -384,6 +396,8 @@ final class ReaderTextView: NSTextView {
     var onToggleTask: ((Int, Bool) -> Void)?
     /// 单击正文（没有拖出选区、没点在链接上）之后调用，参数是视图坐标里的点
     var onPlainClick: ((NSPoint) -> Void)?
+    /// 点了 `<details>` 的摘要行
+    var onToggleDetails: ((String) -> Void)?
     /// 阅读区按块增量更新的记录；打印、Quick Look 直接整段设置文本，不用它
     let pieces = ReaderPieces()
     /// 版心宽度；视图更宽时左右留白居中
@@ -471,12 +485,29 @@ final class ReaderTextView: NSTextView {
             onToggleTask?(line, !checked)
             return
         }
+        if let key = detailsKey(at: point) {
+            onToggleDetails?(key)
+            return
+        }
         super.mouseDown(with: event)  // 文本视图在这里跟踪拖动，松开鼠标才返回
         guard let onPlainClick, event.clickCount == 1, selectedRange().length == 0,
               let storage = textStorage else { return }
         let index = characterIndexForInsertion(at: point)
         if index < storage.length, storage.attribute(.link, at: index, effectiveRange: nil) != nil { return }
         onPlainClick(point)
+    }
+
+    /// 点在 `<details>` 摘要行的文字上时返回它的 key
+    func detailsKey(at point: NSPoint) -> String? {
+        guard let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return nil }
+        let local = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = layoutManager.glyphIndex(for: local, in: textContainer)
+        let charIndex = layoutManager.characterIndexForGlyph(at: glyph)
+        guard charIndex < storage.length,
+              let key = storage.attribute(.mdDetailsKey, at: charIndex, effectiveRange: nil) as? String else { return nil }
+        var lineRange = NSRange()
+        let line = layoutManager.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: &lineRange)
+        return line.contains(local) ? key : nil
     }
 
     func taskCheckbox(at point: NSPoint) -> (Int, Bool)? {

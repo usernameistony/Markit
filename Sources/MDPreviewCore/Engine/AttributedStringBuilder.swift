@@ -16,18 +16,51 @@ public struct AttributedStringBuilder: Sendable {
         joinInlines(markup.children)
     }
 
+    /// 行内代码 / `<kbd>` 的底色
+    static func applyCodeBackground(_ piece: inout AttributedString) {
+        piece.appKit.backgroundColor = inlineCodeBackground
+    }
+
     /// 拼接兄弟行内节点。软换行默认是一个空格；前后两个字符都是 CJK 时去掉（D-012），
     /// 前后字符取拼好的文字，所以 `**加粗**↵继续` 这类嵌套也能判断。
+    ///
+    /// 行内 HTML（2.1.8，D-013）：swift-markdown 把 `<kbd>`、`</kbd>` 各给成一个节点，
+    /// 所以成对标签的样式在这里按开 / 关记下来，作用在中间的兄弟节点上。子集外的标签原样显示
     static func joinInlines(_ children: some Sequence<any Markup>) -> AttributedString {
         var result = AttributedString()
         var pendingSoftBreak = false
+        var styles = HTMLSubset.StyleStack()
         for child in children {
             if child is Markdown.SoftBreak {
                 if pendingSoftBreak { result.append(AttributedString(" ")) }
                 pendingSoftBreak = true
                 continue
             }
-            let piece = buildSingle(from: child)
+            var piece: AttributedString
+            if let html = child as? Markdown.InlineHTML,
+               let tag = HTMLSubset.parseTag(html.rawHTML, allowed: HTMLSubset.inlineNames) {
+                switch tag {
+                case .comment:
+                    continue
+                case .open(let name, let attributes):
+                    styles.push(name, attributes)
+                    continue
+                case .close(let name):
+                    styles.pop(name)
+                    continue
+                case .lineBreak:
+                    piece = AttributedString("\n")
+                case .image(let image):
+                    piece = .inlineImage(image)
+                }
+            } else {
+                piece = buildSingle(from: child)
+            }
+            if !styles.isEmpty {
+                let wasCode = piece.inlinePresentationIntent?.contains(.code) == true
+                styles.apply(to: &piece)
+                if !wasCode, piece.inlinePresentationIntent?.contains(.code) == true { applyCodeBackground(&piece) }
+            }
             if pendingSoftBreak {
                 if !CJKSoftBreak.joins(result.characters.last, piece.characters.first) {
                     result.append(AttributedString(" "))

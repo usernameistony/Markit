@@ -26,6 +26,14 @@ public struct MarkdownListItem: Identifiable, Sendable, Hashable {
     }
 }
 
+extension MarkdownListItem {
+    func applyingDetailsToggles(_ flipped: Set<String>) -> MarkdownListItem {
+        var copy = self
+        copy.blocks = blocks.map { $0.applyingDetailsToggles(flipped) }
+        return copy
+    }
+}
+
 /// 纯原生渲染树的块级元素定义
 public enum MarkdownBlock: Identifiable, Sendable, Hashable {
     case heading(id: String, level: Int, text: String, attributed: AttributedString)
@@ -39,6 +47,9 @@ public enum MarkdownBlock: Identifiable, Sendable, Hashable {
     case thematicBreak(id: String)
     case image(id: String, source: String?, alt: String)
     case html(id: String, raw: String)
+    /// `<details><summary>`（2.1.8）：可折叠的一组块。`key` 由摘要文字和它在文档中第几次出现组成，
+    /// 阅读区按它记住用户的展开 / 收起（块 id 会随上方增删内容变化）
+    case details(id: String, key: String, summary: AttributedString, isOpen: Bool, blocks: [MarkdownBlock])
 
     public var id: String {
         switch self {
@@ -52,7 +63,8 @@ public enum MarkdownBlock: Identifiable, Sendable, Hashable {
              .taskList(let id, _),
              .thematicBreak(let id),
              .image(let id, _, _),
-             .html(let id, _):
+             .html(let id, _),
+             .details(let id, _, _, _, _):
             return id
         }
     }
@@ -70,6 +82,8 @@ extension MarkdownBlock {
             return blocks.flatMap(\.renderedHeadingIDs)
         case .unorderedList(_, let items), .orderedList(_, _, let items), .taskList(_, let items):
             return items.flatMap { $0.blocks.flatMap(\.renderedHeadingIDs) }
+        case .details(_, _, _, let isOpen, let blocks):
+            return isOpen ? blocks.flatMap(\.renderedHeadingIDs) : []
         default:
             return []
         }
@@ -84,6 +98,8 @@ extension MarkdownBlock {
             return items.flatMap { [$0] + $0.blocks.flatMap(\.renderedTaskItems) }
         case .unorderedList(_, let items), .orderedList(_, _, let items):
             return items.flatMap { $0.blocks.flatMap(\.renderedTaskItems) }
+        case .details(_, _, _, let isOpen, let blocks):
+            return isOpen ? blocks.flatMap(\.renderedTaskItems) : []
         default:
             return []
         }
@@ -96,6 +112,8 @@ extension MarkdownBlock {
             return attributed.inlineImages
         case .table(_, let headers, _, let rows):
             return (headers + rows.flatMap { $0 }).flatMap(\.inlineImages)
+        case .details(_, _, let summary, _, _):
+            return summary.inlineImages
         default:
             return []
         }
@@ -110,6 +128,8 @@ extension MarkdownBlock {
             return blocks.contains(where: \.containsImage)
         case .unorderedList(_, let items), .orderedList(_, _, let items), .taskList(_, let items):
             return items.contains { $0.blocks.contains(where: \.containsImage) }
+        case .details(_, _, _, _, let blocks):
+            return !ownInlineImages.isEmpty || blocks.contains(where: \.containsImage)
         default:
             return !ownInlineImages.isEmpty
         }
@@ -126,6 +146,8 @@ extension MarkdownBlock {
             return blocks.contains(where: \.containsLocalImage)
         case .unorderedList(_, let items), .orderedList(_, _, let items), .taskList(_, let items):
             return items.contains { $0.blocks.contains(where: \.containsLocalImage) }
+        case .details(_, _, _, _, let blocks):
+            return ownInlineImages.contains(where: \.isLocal) || blocks.contains(where: \.containsLocalImage)
         default:
             return ownInlineImages.contains(where: \.isLocal)
         }
@@ -155,8 +177,30 @@ extension MarkdownBlock {
             return s1 == s2 && a1 == a2
         case let (.html(_, r1), .html(_, r2)):
             return r1 == r2
+        case let (.details(_, k1, s1, o1, b1), .details(_, k2, s2, o2, b2)):
+            return k1 == k2 && s1 == s2 && o1 == o2 && Self.rendersSame(b1, b2)
         default:
             return false
+        }
+    }
+
+    /// 应用阅读区里用户点过的展开 / 收起：`flipped` 里的 key 与源码里的状态相反
+    func applyingDetailsToggles(_ flipped: Set<String>) -> MarkdownBlock {
+        guard !flipped.isEmpty else { return self }
+        switch self {
+        case let .details(id, key, summary, isOpen, blocks):
+            return .details(id: id, key: key, summary: summary, isOpen: flipped.contains(key) ? !isOpen : isOpen,
+                            blocks: blocks.map { $0.applyingDetailsToggles(flipped) })
+        case let .blockquote(id, blocks):
+            return .blockquote(id: id, blocks: blocks.map { $0.applyingDetailsToggles(flipped) })
+        case let .unorderedList(id, items):
+            return .unorderedList(id: id, items: items.map { $0.applyingDetailsToggles(flipped) })
+        case let .orderedList(id, start, items):
+            return .orderedList(id: id, start: start, items: items.map { $0.applyingDetailsToggles(flipped) })
+        case let .taskList(id, items):
+            return .taskList(id: id, items: items.map { $0.applyingDetailsToggles(flipped) })
+        default:
+            return self
         }
     }
 

@@ -6,6 +6,8 @@ public extension NSAttributedString.Key {
     static let mdTaskOrdinal = NSAttributedString.Key("MDPreview.taskOrdinal")
     /// 任务复选框字符：当前勾选状态（Bool）
     static let mdTaskChecked = NSAttributedString.Key("MDPreview.taskChecked")
+    /// `<details>` 摘要行：折叠块的 key（String），点击后展开 / 收起
+    static let mdDetailsKey = NSAttributedString.Key("MDPreview.detailsKey")
 }
 
 /// 渲染结果：整篇文档一个 `NSAttributedString`，外加标题位置表（TOC 跳转 / 滚动联动用）
@@ -194,8 +196,16 @@ public struct ReaderRenderer {
             }
             if intent.contains(.stronglyEmphasized) { f = withTraits(f, .bold) }
             if intent.contains(.emphasized) { f = withTraits(f, .italic) }
+            let script = run[MDScriptKey.self]
+            if script != nil {
+                f = NSFont(descriptor: f.fontDescriptor, size: (f.pointSize * 0.75).rounded()) ?? f
+            }
 
             var attrs: [NSAttributedString.Key: Any] = [.font: f, .foregroundColor: color]
+            if let script {
+                // 上标抬到约正文 x 高度处，下标略低于基线
+                attrs[.baselineOffset] = script > 0 ? (font.pointSize * 0.35).rounded() : -(font.pointSize * 0.15).rounded()
+            }
             if intent.contains(.strikethrough) {
                 attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
                 attrs[.foregroundColor] = NSColor.secondaryLabelColor
@@ -206,6 +216,15 @@ public struct ReaderRenderer {
             out.append(NSAttributedString(string: text, attributes: attrs))
         }
         return out
+    }
+
+    /// `<p align>` 转来的段落对齐（2.1.8）
+    private static func alignment(of attributed: AttributedString) -> NSTextAlignment {
+        switch attributed.runs.first?[MDAlignmentKey.self] {
+        case .center?: return .center
+        case .right?: return .right
+        default: return .natural
+        }
     }
 
     private func plain(_ s: String, font: NSFont, color: NSColor) -> NSMutableAttributedString {
@@ -262,7 +281,7 @@ public struct ReaderRenderer {
 
         case .paragraph(_, let attributed):
             let content = inline(attributed, font: bodyFont(), color: ctx.color)
-            emit(content, paragraph: paragraphStyle(ctx: ctx), into: &state)
+            emit(content, paragraph: paragraphStyle(ctx: ctx, alignment: Self.alignment(of: attributed)), into: &state)
 
         case .codeBlock(_, _, _, let highlighted):
             renderCode(highlighted, ctx: ctx, into: &state)
@@ -304,6 +323,20 @@ public struct ReaderRenderer {
 
         case .image(_, let source, let alt):
             renderImage(source: source, alt: alt, ctx: ctx, into: &state)
+
+        case .details(_, let key, let summary, let isOpen, let blocks):
+            // 摘要行：三角 + 摘要文字，整行可点；展开时内容缩进一级
+            let content = disclosure(isOpen: isOpen, font: bodyFont())
+            content.append(inline(summary, font: bodyFont(weight: .semibold), color: ctx.color))
+            let range = NSRange(location: 0, length: content.length)
+            content.addAttribute(.mdDetailsKey, value: key, range: range)
+            content.addAttribute(.cursor, value: NSCursor.pointingHand, range: range)
+            emit(content, paragraph: paragraphStyle(ctx: ctx, after: isOpen ? listGap : 0), into: &state)
+            if isOpen {
+                var inner = ctx
+                inner.indent = ctx.indent + (bodySize * 1.1).rounded()
+                renderBlocks(blocks, ctx: inner, into: &state)
+            }
 
         case .html(_, let raw):
             let trimmed = raw.hasSuffix("\n") ? String(raw.dropLast()) : raw
@@ -489,6 +522,23 @@ public struct ReaderRenderer {
                 ensureTrailingSpacing(listGap, ctx: inner, state: &state)
             }
         }
+    }
+
+    /// `<details>` 摘要行前的箭头（SF Symbol，和复选框一样按字号垂直居中）
+    private func disclosure(isOpen: Bool, font: NSFont) -> NSMutableAttributedString {
+        let attachment = NSTextAttachment()
+        let config = NSImage.SymbolConfiguration(pointSize: (font.pointSize * 0.75).rounded(), weight: .semibold)
+            .applying(.init(paletteColors: [.secondaryLabelColor]))
+        if let image = NSImage(systemSymbolName: isOpen ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
+            .withSymbolConfiguration(config) {
+            attachment.image = image
+            let size = image.size
+            attachment.bounds = NSRect(x: 0, y: (font.capHeight - size.height) / 2, width: size.width, height: size.height)
+        }
+        let s = NSMutableAttributedString(attachment: attachment)
+        s.append(NSAttributedString(string: "\u{00A0}\u{00A0}"))
+        s.addAttribute(.font, value: font, range: NSRange(location: 0, length: s.length))
+        return s
     }
 
     private func checkbox(checked: Bool, ordinal: Int, clickable: Bool, font: NSFont) -> NSMutableAttributedString {

@@ -88,7 +88,7 @@
 | :-- | :-- |
 | **2.1.6 CJK 软换行** ✅ | 2026-12-19 已做（v2.1 分支）。规则见 D-012：两边都是 CJK（汉字、假名、全角标点、`“” ‘’ … —`）时去掉软换行，谚文、数字、拉丁字母一侧保留空格。`AttributedStringBuilder.joinInlines` 拼接兄弟行内节点时按已拼好的前后字符判断，所以加粗、链接等嵌套节点也适用。测试在 `ParserTests` 的「CJK 软换行」，手动快照 `reader-cjk-softbreak.png`。Quick Look 共用这段代码，待手动看。 |
 | **2.1.7 行内图片** (G8) ✅ | 2026-12-19 已做（v2.1 分支）。规则见 D-014。解析时段落里的图片变成一个 U+FFFC 占位字符，带自定义属性 `MDInlineImageKey`（source、alt、宽度）；`ReaderRenderer.inline` 把它换成 `FittingImageAttachment`（宽度上限是行宽，原点 y = 0 即底边贴基线），alt 写进图片的无障碍描述和悬停提示；加载、失败占位、`RemoteImageCache` 与块级图片共用 `loadImage`。只有一张图的段落仍是图片块（带 alt 说明文字）。外层链接（徽章写法 `[![](…)](…)`）保留。`containsImage` / `containsLocalImage` 也看段落、标题、表格单元格里的行内图片，远程图加载完只重渲染这些块，文件夹授权提示条也认它们。标题里的图片在大纲里显示 alt。测试在 `InlineImageTests`。 |
-| **2.1.8 HTML 块** (G8) | 现在原样显示成等宽灰字。先做有限子集，不引入 WebView，也不用 `NSAttributedString(html:)`（它走 WebKit，只能在主线程）。候选子集：`<!-- 注释 -->` 隐藏；`<br>`；`<img src width>`；`<a href>`；`<kbd>`、`<sub>`、`<sup>`；`<p align="center">` 居中；`<details><summary>` 折叠。其他标签仍按现在的方式原样显示。行内 HTML（swift-markdown 的 `InlineHTML`）一并处理。具体子集做之前再确认。 |
+| **2.1.8 HTML 块** (G8) ✅ | 2026-12-19 已做（v2.1 分支），子集见 D-013。手写的小标签扫描器 `HTMLSubset`，不用 WebView、不用 `NSAttributedString(html:)`。行内 HTML（swift-markdown 把开、关标签各给成一个 `InlineHTML` 节点）：注释隐藏，`<br>` 换行，`<kbd>` 按行内代码样式，`<sub>` / `<sup>` 缩小并偏移基线，`<a href>` 给中间内容加链接，`<img src width alt>` 变成行内图片；子集外的标签仍原样灰字。HTML 块：只有注释时不显示；全部标签都在子集里（另认 `<p>`，`align="center"` / `right` 生效）时按 HTML 空白规则转成段落；有子集外标签时整块原样显示。`<details><summary>`：解析器把开头的 HTML 块、中间的 Markdown 块和单独一行的 `</details>` 合成一个可折叠块（支持嵌套、`open` 属性，没有 `<summary>` 时摘要是「详细信息」；找不到结束标签时不成组）；阅读区点摘要行展开 / 收起，状态按「摘要文字 + 第几次出现」记住，编辑文字后保持，不写回文件；打印、Quick Look 按源码里的状态。里面的标题不进大纲。测试在 `HTMLSubsetTests`。 |
 | **2.1.9 数学公式** | `$…$` 行内、`$$…$$` 块级。swift-markdown 不解析公式，要在文本层识别：代码块和行内代码里不识别；行内 `$` 要求开头后不是空白、结尾前不是空白且后面不是数字，避免把「$5 和 $10」当公式。渲染不用 WebView，需要原生排版 LaTeX 的库，候选是 SwiftMath（CoreText，MIT）——**未验证**它的 macOS 支持、公式覆盖面和体积。静态链接会同时进 App 和两个扩展（G17），也要核对它的隐私清单要求。编辑区的源码着色是否给 `$` 着色，到时再定。 |
 
 2026-12-19 另做：阅读区 H1 / H2 标题下方不再画分隔线（D-015，v2.1 分支）。
@@ -132,7 +132,7 @@
 - 坑：`MarkdownBlock.containsImage` 只认 `.image` 块。含行内图片的段落也要算，否则远程图片加载完不会重渲染这个段落（增量更新的 `rerender(where:)` 靠它挑块）。`containsLocalImage` 同理，文件夹授权提示条也靠它。
 - 验收：一段里多张图、图文混排都能显示；失败显示占位；远程图片加载完只重渲染含图的块；160KB 增量更新耗时不退化；Quick Look 里远程图显示占位（G16，接受）。
 
-**2.1.8 HTML 块**
+**2.1.8 HTML 块** ✅（2026-12-19，见上表）
 
 - 落点：块级是 `MarkdownASTParser` 的 `.html(raw)` 和 `ReaderRenderer` 里 `.html` 一支（现在等宽灰字）；行内是 `AttributedStringBuilder` 里的 `InlineHTML`（现在灰字原样）。不用 WebView，不用 `NSAttributedString(html:)`。建议手写一个小的标签扫描器，只认子集内的标签，其余仍原样显示。
 - 测试：`ParserTests` 加用例；`ReaderRendererTests` / `ReaderPiecesTests` 覆盖 `rendersSame`。

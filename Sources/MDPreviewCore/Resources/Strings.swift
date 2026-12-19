@@ -50,6 +50,7 @@ public enum L {
 
     // MARK: - 图片占位
 
+    public static let detailsDefaultSummary = String(localized: "detailsDefaultSummary", defaultValue: "Details", bundle: .module, comment: "Title of a collapsible <details> block that has no <summary>")
     public static let imageGenericAlt = String(localized: "imageGenericAlt", defaultValue: "Image", bundle: .module, comment: "Fallback alt text")
     public static let imageLoadFailed = String(localized: "imageLoadFailed", defaultValue: "Image failed to load", bundle: .module, comment: "Image placeholder")
     public static let imageLoading = String(localized: "imageLoading", defaultValue: "Loading image", bundle: .module, comment: "Image placeholder")
