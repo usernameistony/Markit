@@ -5,6 +5,8 @@
 > 解析成 AST，再排成一个 `NSAttributedString` 放进只读 `NSTextView`（TextKit 1）；编辑器用 TextKit 2 (`NSTextView`)。
 >
 > 当前版本 **v2.0.0** · 运行需 **macOS 14+** · 构建需 **Xcode 16+** · MIT
+>
+> 分支 `v2.1` 上已实现、还没发布的：分屏同步滚动、CJK 软换行、行内图片、HTML 子集（含 `<details>`）、点图片看大图、标题下不画分隔线。本文按 `v2.1` 分支的代码写。
 
 本文件描述**当前实际实现**与**之后的候选计划**。已知未落地的能力集中在
 [§8 已知限制](#8-已知限制known-gaps) 和 [路线图](PROJECT_PLAN.md)，不要把路线图当成现状。
@@ -122,6 +124,7 @@ md-reader/
 - 每个段落一个段落样式。块间距用 `paragraphSpacing`；带 `NSTextBlock` 的块用 block 的 margin。
 - 代码块：满宽 `NSTextBlock`，底色 + 细边框 + 12pt 内边距，等宽字体。
 - 引用：满宽 `NSTextBlock`，左边框 3pt 强调色，文字次要色；内部块递归渲染，`textBlocks` 由外到内叠加。
+- 软换行：前后两个字符都是 CJK 时去掉，否则是一个空格（D-012，`AttributedStringBuilder` 的 `CJKSoftBreak`，加粗、链接等嵌套节点也适用）。
 - 标题不画下边框（D-015），H1 / H2 下方留 0.6 倍正文字号的间距。分割线（源码里的 `---`）：只有下边框的空 block。
 - 表格：`NSTextTable`，每个单元格一个 `NSTextTableBlock` 段落；表头底色 + 隔行底色，列对齐来自 Markdown。
 - 列表：标记（`•` / 序号 / 复选框）+ 制表符，`headIndent` 让折行对齐正文；嵌套时缩进累加。
