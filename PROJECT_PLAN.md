@@ -95,6 +95,54 @@
 
 测试：`ParserTests` 加公式、HTML、行内图片用例；`ReaderRendererTests` / `ReaderPiecesTests` 覆盖新块在增量更新里的 `rendersSame`；`SnapshotTests` 补快照；`PerfProbe` 复查 160KB 文档的增量更新耗时不退化；Quick Look 扩展手动看一遍。编辑区的任何改动都不能干扰输入法组字（v1.1 回归过）。
 
+#### 2.1 开工任务单（2026-12-19 读代码后补，路径 A，见 D-011）
+
+下面的落点已对照源码核对过；「建议」和「默认」是 Claude 的建议，Tony 没确认过，开工前可以改。
+
+**顺序**：2.1.6 → 2.1.5 → 2.1.7 → 2.1.8。2.1.6 最小，先做，顺便熟悉解析和渲染；2.1.5 是重点；2.1.9 数学公式不在 2.1 范围。
+
+**开工前要定的**（不定就按默认）
+
+1. CJK 软换行规则。默认：软换行前后两个字符都是 CJK（汉字、假名、谚文、全角标点）时去掉，其余情况保留空格。
+2. HTML 子集（2.1.8）。默认：注释隐藏、`<br>`、`<kbd>` / `<sub>` / `<sup>`、`<img src width>`、`<a href>`、`<p align="center">`；`<details><summary>` 最重（要折叠状态和点击交互），建议放到最后，赶不上就移到 2.2。
+3. 行内图片（2.1.7）。默认：宽度上限等于版心宽度，图片底边贴文字基线，alt 文字作为无障碍描述。
+
+**2.1.6 CJK 软换行**
+
+- 落点：`Engine/AttributedStringBuilder.swift`，`SoftBreak` 现在一律返回空格。用 swift-markdown 的兄弟节点取前后文字的末尾和开头字符判断。
+- 测试：`ParserTests` 加中文、中英混排、中文接数字、列表项内、引用内的用例；`SnapshotTests` 补一张。Quick Look 共用这段代码，手动看一遍。
+- 验收：「行程。↵数据」渲染成「行程。数据」；「中文↵English」仍保留空格。
+
+**2.1.5 同步滚动**
+
+- 行号放哪：在 `ParsedDocument` 里加一个并行数组（每个顶层块的起止行，0 基），**不要放进 `MarkdownBlock` 枚举**。枚举是 `Hashable`，`NativeReaderView` 里 `pieces.blocks == blocks` 会因行号变化变成不相等，`rendersSame` 的设计也是不比较行号。取行号的写法照 `parseListItem` 里的 `range.lowerBound.line - 1`，在 `parse(markdown:)` 的顶层循环里取 `child.range`。
+- 阅读区一侧：`ReaderPieces` 已有每个块的字符起点（`starts`），加一个只读接口按块序号返回；字符位置转 y 用 `ReaderTextView.rect(forCharacterAt:)`。
+- 编辑区一侧：TextKit 2，用 `textLayoutManager` 按行找 fragment 的 frame；`LineNumberRulerView` 已经做了「行 → y」，可参考。注意只碰 `textLayoutManager`，碰 `layoutManager` 会退回 TextKit 1。
+- 联动：两个滚动视图各自已监听 `boundsDidChange`（`NativeEditorView.didScroll`、`NativeReaderView` 的 `boundsChanged`）。两边在 `MainDocumentView` 的 `.split` 里并列，共享状态放在这一层（一个小的 `@MainActor` 协调对象）。用户正在滚的一边驱动另一边；程序触发的滚动打标记，忽略紧接着的那一次 bounds 变化，避免来回抖。块内按行比例插值。
+- 偏好：「同步滚动」开关，默认开；新键加进 `PrefKey`，界面文字走 `Localizable.xcstrings` 和 `L`（`HardcodedStringGuard` 会拦硬编码）。
+- 顺手做：点阅读区跳到编辑区对应行；打字时阅读区跟到正在改的块。
+- 验收：分屏下滚编辑区，阅读区里对应块的顶端和编辑区顶部那一行所在的块对齐，反向同理；图片、表格、代码块多的文档里不错位；不抖动；关开关后两边独立；输入法组字时不回写滚动。
+- 测试：行号映射是纯函数，单测覆盖嵌套列表、引用、围栏代码块、setext 标题、HTML 块、空文档、末尾无换行；`MDP_PERF=1 swift test --filter PerfProbe` 复查 160KB 文档增量更新仍约 30 毫秒。
+
+**2.1.7 行内图片**
+
+- 落点：`AttributedStringBuilder` 里 `Image` 现在返回「🖼️ [alt]」占位文字；`MarkdownASTParser.imageOnlyBlock` 对多图段落直接返回 nil。语义字符串里需要一个自定义属性带上 source 和 alt，渲染器转换时插 `NSTextAttachment`，复用 `ReaderRenderer.renderImage` 的加载、失败占位和 `RemoteImageCache`。
+- 坑：`MarkdownBlock.containsImage` 只认 `.image` 块。含行内图片的段落也要算，否则远程图片加载完不会重渲染这个段落（增量更新的 `rerender(where:)` 靠它挑块）。`containsLocalImage` 同理，文件夹授权提示条也靠它。
+- 验收：一段里多张图、图文混排都能显示；失败显示占位；远程图片加载完只重渲染含图的块；160KB 增量更新耗时不退化；Quick Look 里远程图显示占位（G16，接受）。
+
+**2.1.8 HTML 块**
+
+- 落点：块级是 `MarkdownASTParser` 的 `.html(raw)` 和 `ReaderRenderer` 里 `.html` 一支（现在等宽灰字）；行内是 `AttributedStringBuilder` 里的 `InlineHTML`（现在灰字原样）。不用 WebView，不用 `NSAttributedString(html:)`。建议手写一个小的标签扫描器，只认子集内的标签，其余仍原样显示。
+- 测试：`ParserTests` 加用例；`ReaderRendererTests` / `ReaderPiecesTests` 覆盖 `rendersSame`。
+
+**通用注意**
+
+- 编辑区的任何改动都不能干扰输入法组字（v1.1 回归过）。
+- 不加依赖。新增界面文字走 `Localizable.xcstrings`（`en` + `zh-Hans`）。
+- 在 Xcode 里构建会弄脏两个 `.xcstrings` 和共享 scheme，提交前 `git checkout --`；不要接受去掉 `nonisolated(unsafe)` 的 fix-it。
+- 流程：2.1 分支 `v2.1`，推分支 → CI 绿 → 本地 `merge --no-ff` → push。`ci.yml` 已加上 `v2.1`。
+- 提审前：版本号改 `2.1.0`（`project.yml` 的 `MARKETING_VERSION`，改后重跑 `xcodegen generate`）；`BUILD_NUMBER` 要比已上传的大；D-007 的商店网址；更新商店截图和「新增内容」；`MDP_PERF` 和 Quick Look 手动复查。
+
 ### iOS / iPadOS 版（规划中，未开始）
 
 2026-10-24 与用户讨论定下方向。Mac 2.1 发布之后开始。下面都还没验证过，API 名字来自 Apple 的 Tech Talk 和开发者论坛汇总，写代码前要再对一遍 API 文档。
