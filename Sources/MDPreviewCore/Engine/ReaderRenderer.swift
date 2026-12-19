@@ -181,6 +181,10 @@ public struct ReaderRenderer {
     private func inline(_ source: AttributedString, font: NSFont, color: NSColor) -> NSMutableAttributedString {
         let out = NSMutableAttributedString()
         for run in source.runs {
+            if let image = run[MDInlineImageKey.self] {
+                out.append(inlineImage(image, font: font, link: run.link))
+                continue
+            }
             let text = String(source.characters[run.range])
             let intent = run.inlinePresentationIntent ?? []
             var f = font
@@ -525,7 +529,8 @@ public struct ReaderRenderer {
         return nil
     }
 
-    private func renderImage(source: String?, alt: String, ctx: Context, into state: inout State) {
+    /// 取图片：本地同步读，远程走 `imageProvider`（未命中时它在后台加载）。失败时返回占位说明
+    private func loadImage(_ source: String?) -> (image: NSImage?, failure: String?) {
         let url = resolveImageURL(source)
         var image: NSImage?
         var failure: String?
@@ -543,7 +548,35 @@ public struct ReaderRenderer {
         } else {
             failure = L.imageInvalidPath
         }
+        return (image, failure)
+    }
 
+    /// 段落里的图片（2.1.7，D-014）：宽度上限是版心宽度（`FittingImageAttachment` 按行宽缩小），
+    /// 底边贴文字基线，alt 文字作为无障碍描述和悬停提示。取不到时显示和块级图片一样的占位文字
+    private func inlineImage(_ inline: InlineImage, font: NSFont, link: URL?) -> NSAttributedString {
+        let (image, failure) = loadImage(inline.source)
+        let content: NSMutableAttributedString
+        if let image {
+            let attachment = FittingImageAttachment()
+            // 复制一份再写无障碍描述：远程图片的 NSImage 是缓存里共用的
+            let described = (image.copy() as? NSImage) ?? image
+            if !inline.alt.isEmpty { described.accessibilityDescription = inline.alt }
+            attachment.image = described
+            attachment.preferredWidth = inline.width.map { CGFloat($0) }
+            content = NSMutableAttributedString(attachment: attachment)
+            content.addAttribute(.font, value: font, range: NSRange(location: 0, length: content.length))
+        } else {
+            content = plain("🖼 " + L.imagePlaceholder(failure ?? L.imageLoadFailed, alt: inline.alt),
+                            font: bodyFont(size: (font.pointSize * 0.85).rounded()), color: .secondaryLabelColor)
+        }
+        let range = NSRange(location: 0, length: content.length)
+        if !inline.alt.isEmpty { content.addAttribute(.toolTip, value: inline.alt, range: range) }
+        if let link { content.addAttribute(.link, value: link, range: range) }
+        return content
+    }
+
+    private func renderImage(source: String?, alt: String, ctx: Context, into state: inout State) {
+        let (image, failure) = loadImage(source)
         let para = paragraphStyle(ctx: ctx, lineHeight: 1)
         if let image {
             let attachment = FittingImageAttachment()
@@ -587,8 +620,12 @@ extension NSColor {
     }
 }
 
-/// 图片附件：宽度超过行宽时等比缩小，窗口变窄也跟着缩
+/// 图片附件：宽度超过行宽时等比缩小，窗口变窄也跟着缩。
+/// 原点 y = 0：图片底边落在文字基线上（行内图片，D-014）
 final class FittingImageAttachment: NSTextAttachment {
+    /// 指定宽度（HTML `<img width>`）；仍不超过行宽
+    var preferredWidth: CGFloat?
+
     override func attachmentBounds(for textContainer: NSTextContainer?,
                                    proposedLineFragment lineFrag: NSRect,
                                    glyphPosition position: CGPoint,
@@ -597,8 +634,8 @@ final class FittingImageAttachment: NSTextAttachment {
             return super.attachmentBounds(for: textContainer, proposedLineFragment: lineFrag,
                                           glyphPosition: position, characterIndex: charIndex)
         }
-        let maxWidth = max(40, lineFrag.width - 4)
-        let scale = min(1, maxWidth / size.width)
+        let maxWidth = min(max(40, lineFrag.width - 4), preferredWidth ?? .greatestFiniteMagnitude)
+        let scale = (preferredWidth != nil && size.width < maxWidth) ? maxWidth / size.width : min(1, maxWidth / size.width)
         return NSRect(x: 0, y: 0, width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
     }
 }

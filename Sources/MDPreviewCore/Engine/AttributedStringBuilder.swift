@@ -74,13 +74,9 @@ public struct AttributedStringBuilder: Sendable {
             return inner
 
         case let image as Markdown.Image:
-            let altText = image.plainText.isEmpty ? (image.title ?? L.imageGenericAlt) : image.plainText
-            var attr = AttributedString(" 🖼️ [\(altText)] ")
-            attr.appKit.foregroundColor = .secondaryLabelColor
-            if let dest = image.source, let url = URL(string: dest) {
-                attr.link = url
-            }
-            return attr
+            // 段落里的图片（2.1.7）：占位字符 + 自定义属性，渲染器换成附件
+            let alt = image.plainText.isEmpty ? (image.title ?? "") : image.plainText
+            return .inlineImage(InlineImage(source: image.source, alt: alt))
 
         case _ as Markdown.SoftBreak:
             return AttributedString(" ")

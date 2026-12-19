@@ -120,8 +120,8 @@ public struct MarkdownASTParser: Sendable {
             headingCounter += 1
             let anchorId = "heading-\(headingCounter)"
             let attributed = AttributedStringBuilder.build(from: heading)
-            // 用渲染后的文字做标题（plainText 会保留行内代码的反引号、==高亮== 标记）
-            let titleText = String(attributed.characters).trimmingCharacters(in: .whitespacesAndNewlines)
+            // 用渲染后的文字做标题（plainText 会保留行内代码的反引号、==高亮== 标记）；图片换成 alt 文字
+            let titleText = attributed.plainTextReplacingImages.trimmingCharacters(in: .whitespacesAndNewlines)
             if collectTOC {
                 tocList.append(TOCItem(id: anchorId, level: heading.level, title: titleText))
             }

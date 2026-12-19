@@ -89,7 +89,19 @@ extension MarkdownBlock {
         }
     }
 
-    /// 块内有图片（远程图片加载完要重渲染）
+    /// 段落、标题、表格单元格里的行内图片（2.1.7），不含子块
+    private var ownInlineImages: [InlineImage] {
+        switch self {
+        case .heading(_, _, _, let attributed), .paragraph(_, let attributed):
+            return attributed.inlineImages
+        case .table(_, let headers, _, let rows):
+            return (headers + rows.flatMap { $0 }).flatMap(\.inlineImages)
+        default:
+            return []
+        }
+    }
+
+    /// 块内有图片（远程图片加载完要重渲染）。行内图片也算，否则它所在的段落不会重渲染
     var containsImage: Bool {
         switch self {
         case .image:
@@ -99,7 +111,7 @@ extension MarkdownBlock {
         case .unorderedList(_, let items), .orderedList(_, _, let items), .taskList(_, let items):
             return items.contains { $0.blocks.contains(where: \.containsImage) }
         default:
-            return false
+            return !ownInlineImages.isEmpty
         }
     }
 
@@ -115,7 +127,7 @@ extension MarkdownBlock {
         case .unorderedList(_, let items), .orderedList(_, _, let items), .taskList(_, let items):
             return items.contains { $0.blocks.contains(where: \.containsLocalImage) }
         default:
-            return false
+            return ownInlineImages.contains(where: \.isLocal)
         }
     }
 

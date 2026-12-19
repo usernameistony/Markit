@@ -126,7 +126,8 @@ md-reader/
 - 表格：`NSTextTable`，每个单元格一个 `NSTextTableBlock` 段落；表头底色 + 隔行底色，列对齐来自 Markdown。
 - 列表：标记（`•` / 序号 / 复选框）+ 制表符，`headIndent` 让折行对齐正文；嵌套时缩进累加。
 - 任务复选框：SF Symbol 附件，带 `.mdTaskOrdinal`（块内第几个复选框）/ `.mdTaskChecked` 自定义属性；点击时由 `ReaderPieces` 按当前块查出源行号。
-- 图片：`FittingImageAttachment`，超过行宽时等比缩小；本地图片同步读，远程图片走 `RemoteImageCache`，
+- 图片：`FittingImageAttachment`，超过行宽时等比缩小。只有一张图的段落按块渲染（下方带 alt 说明）；
+  段落里的图片（解析结果里是带 `MDInlineImageKey` 属性的 U+FFFC）就地换成附件，底边贴文字基线，alt 作为无障碍描述（D-014）；本地图片同步读，远程图片走 `RemoteImageCache`，
   加载完发通知让阅读区重排；失败显示占位文字。
 - 颜色都是动态色；带透明度的颜色包一层 provider（直接 `withAlphaComponent` 会按当时外观定死）。
   `NSTextBlock` 画边框时忽略透明度，所以边框用不透明灰。
@@ -195,7 +196,7 @@ md-reader/
 
 | # | 限制 | 影响 | 计划 |
 | :-- | :-- | :-- | :-- |
-| G8 | 行内图片仅占位符；单段落多图按普通段落处理；无数学公式；HTML 块按等宽灰字原样显示 | 富文档还原度不足 | v2.1（图片点击查看除外） |
+| G8 | 无数学公式；HTML 块按等宽灰字原样显示（行内图片 v2.1 已支持） | 富文档还原度不足 | v2.1（图片点击查看除外） |
 | G10 | 代码着色为启发式逐行正则，跨行字符串 / 复杂语法会错色；语言有限 | 观感瑕疵 | 暂不排期 |
 | G14 | 代码块不横向滚动，长行折行显示；`NSTextBlock` 没有圆角 | 与 v1.2 的 SwiftUI 版观感不同 | 接受 |
 | G16 | Quick Look 扩展在沙盒里没有网络权限，远程图片显示占位；相对路径图片能否读到取决于系统授予的访问范围 | 预览图片不全 | 接受 |
