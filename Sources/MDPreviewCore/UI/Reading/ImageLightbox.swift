@@ -8,7 +8,8 @@ struct ZoomedImage: Identifiable {
     let alt: String
 }
 
-/// 盖在阅读区上的看大图浮层：深色底，图片默认按实际大小显示，放不下时缩到适合大小。
+/// 盖在阅读区上的看大图浮层：几乎不透明的深色底（底下的正文透出来会显得发糊），
+/// 大图默认按屏幕像素 1:1 显示，放不下时缩到适合大小；小图按它在正文里的大小。
 /// 可以双指缩放、`+` / `-` 键缩放、`0` 键回到适合大小；`Esc`、空格、点图片外的空白或右上角按钮关闭
 struct ImageLightbox: View {
     let zoomed: ZoomedImage
@@ -16,7 +17,7 @@ struct ImageLightbox: View {
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            Color.black.opacity(0.82)
+            Color.black.opacity(0.95)
                 .ignoresSafeArea()
             VStack(spacing: 8) {
                 ZoomableImageView(image: zoomed.image, alt: zoomed.alt, onClose: onClose)
@@ -82,6 +83,10 @@ final class LightboxScrollView: NSScrollView {
     private var needsFit = true
 
     static let padding: CGFloat = 24
+    /// 小图至少按这个边长（点）显示；更小的图按 1 像素 = 1 点（和正文里一样）
+    static let smallImageSide: CGFloat = 400
+    /// 测试用：没有窗口时的屏幕缩放比例
+    var backingScaleOverride: CGFloat?
 
     func show(_ image: NSImage) {
         guard let imageView = documentView as? NSImageView else { return }
@@ -91,16 +96,34 @@ final class LightboxScrollView: NSScrollView {
         needsLayout = true
     }
 
-    /// 默认倍率：实际大小，放不下时缩到适合大小（不放大，小图放大会糊）
-    static func fitMagnification(image: NSSize, viewport: NSSize) -> CGFloat {
+    /// 默认倍率（相对于图片的点尺寸）。
+    ///
+    /// `pixelScale` 是按屏幕像素 1:1 显示时的倍率：72 dpi 的图在 Retina 屏上是 0.5。
+    /// 按 1 像素 = 1 点显示时，Retina 屏会把每个像素放大成 2×2，看起来发软。所以：
+    /// 1. 放不下时缩到适合大小；
+    /// 2. 否则按屏幕像素 1:1；
+    /// 3. 但不让图小于 `smallImageSide`，也不超过 1 像素 = 1 点（小图不放大，放大会糊）。
+    static func fitMagnification(image: NSSize, viewport: NSSize, pixelScale: CGFloat? = nil) -> CGFloat {
         guard image.width > 0, image.height > 0 else { return 1 }
         let w = max(1, viewport.width - padding * 2), h = max(1, viewport.height - padding * 2)
-        return min(1, w / image.width, h / image.height)
+        let fit = min(w / image.width, h / image.height)
+        let crisp = pixelScale ?? 1
+        let floor = smallImageSide / max(image.width, image.height)
+        return min(fit, max(crisp, floor), 1)
+    }
+
+    /// 图片最大的位图表示有多少像素；矢量图（PDF、SVG）返回 nil
+    static func pixelSize(of image: NSImage) -> NSSize? {
+        let best = image.representations.max { $0.pixelsWide < $1.pixelsWide }
+        guard let best, best.pixelsWide > 0, best.pixelsHigh > 0 else { return nil }
+        return NSSize(width: best.pixelsWide, height: best.pixelsHigh)
     }
 
     func fitToWindow() {
-        guard let size = documentView?.frame.size, bounds.width > 0 else { return }
-        magnification = Self.fitMagnification(image: size, viewport: bounds.size)
+        guard let imageView = documentView as? NSImageView, let image = imageView.image, bounds.width > 0 else { return }
+        let backing = backingScaleOverride ?? window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let pixelScale = Self.pixelSize(of: image).map { $0.width / backing / max(1, image.size.width) }
+        magnification = Self.fitMagnification(image: image.size, viewport: bounds.size, pixelScale: pixelScale)
     }
 
     override func layout() {
