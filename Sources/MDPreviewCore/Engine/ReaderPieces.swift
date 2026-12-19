@@ -12,6 +12,9 @@ final class ReaderPieces {
     private var starts: [Int] = [0]
     private(set) var headings: [(id: String, location: Int)] = []
 
+    /// 每块在「未去掉末尾换行」的全文中的起点，多一项放全文长度（同步滚动用）
+    var blockStarts: [Int] { starts }
+
     struct Update: Equatable {
         /// 本次重渲染的块数
         var renderedBlocks: Int

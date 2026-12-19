@@ -104,6 +104,7 @@ public enum L {
     public static let prefsLineNumbers = String(localized: "prefsLineNumbers", defaultValue: "Show line numbers", bundle: .module, comment: "Settings toggle")
     public static let prefsImageNotice = String(localized: "prefsImageNotice", defaultValue: "Explain where images are saved when inserting them", bundle: .module, comment: "Settings toggle")
     public static let prefsSourceHighlighting = String(localized: "prefsSourceHighlighting", defaultValue: "Markdown syntax coloring", bundle: .module, comment: "Settings toggle")
+    public static let prefsSyncScroll = String(localized: "prefsSyncScroll", defaultValue: "Sync scrolling in split view", bundle: .module, comment: "Settings toggle")
     public static let prefsSourceHighlightingHint = String(localized: "prefsSourceHighlightingHint", defaultValue: "Colors headings, emphasis, code, links and other syntax in the editor.", bundle: .module, comment: "Settings hint")
     public static let prefsFolderAccess = String(localized: "prefsFolderAccess", defaultValue: "Folder Access", bundle: .module, comment: "Settings section")
     public static let prefsFolderAccessHint = String(localized: "prefsFolderAccessHint", defaultValue: "Markit can read these folders to show local images, open linked documents and save pasted images.", bundle: .module, comment: "Settings hint")

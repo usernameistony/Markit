@@ -80,7 +80,7 @@
 
 | 项 | 内容 |
 | :-- | :-- |
-| **2.1.5 同步滚动** | 编辑区和阅读区现在是两个独立的滚动视图，没有联动；`MarkdownBlock` 里只有任务列表项带源码行号。做法：解析时给每个顶层块记起止行号（swift-markdown 的节点有 `range`）；两边各做「行号 ↔ y 坐标」换算，块内按比例插值；用户正在滚的一边驱动另一边，程序触发的滚动忽略，避免来回抖。偏好设置里加「同步滚动」开关，默认开。不用整篇百分比：图片、表格、代码块多的文档会错位。行号映射做好之后，「点阅读区跳到编辑区对应行」「打字时阅读区跟到正在改的块」都很便宜，顺手做。 |
+| **2.1.5 同步滚动** ✅ | 2026-12-19 已做（v2.1 分支），还没在真实 App 里手动验证。解析时给每个顶层块记源码行（`ParsedDocument.blockLines`，与 `blocks` 并列，不进 `MarkdownBlock`）；编辑区按 TextKit 2 排版段落（一段一个源码行）换算「行 ↔ y」，阅读区按块的上下边界在块内按行比例插值，块之间的空行对到块边界。`ScrollSyncController` 只让用户的滚动（滚轮 / 触控板含惯性、拖滚动条）驱动另一边，程序触发的滚动不回传；一边滚到底另一边也到底；大纲跳转后编辑区跟上。顺手做了：打字时阅读区把光标所在行对到与编辑区相同的高度；单击阅读区正文把编辑区光标移到对应行（不抢焦点）。输入法组字时不动编辑区。偏好「分屏时同步滚动」（`split.syncScroll`），默认开。测试在 `ScrollSyncTests`；`PerfProbe` 新增换算耗时（160KB：每次滚动约 0.2 / 1.5 毫秒）。 |
 
 **阅读区渲染**（`ReaderRenderer` 同时给 Quick Look 预览和缩略图用，这三项都会影响到它们；Quick Look 扩展没有网络权限，G16）
 
@@ -113,7 +113,7 @@
 - 测试：`ParserTests` 加中文、中英混排、中文接数字、列表项内、引用内的用例；`SnapshotTests` 补一张。Quick Look 共用这段代码，手动看一遍。
 - 验收：「行程。↵数据」渲染成「行程。数据」；「中文↵English」仍保留空格。
 
-**2.1.5 同步滚动**
+**2.1.5 同步滚动** ✅（2026-12-19，见上表；下面是开工前的思路，实现时行号放在 `ParsedDocument.blockLines`）
 
 - 行号放哪：在 `ParsedDocument` 里加一个并行数组（每个顶层块的起止行，0 基），**不要放进 `MarkdownBlock` 枚举**。枚举是 `Hashable`，`NativeReaderView` 里 `pieces.blocks == blocks` 会因行号变化变成不相等，`rendersSame` 的设计也是不比较行号。取行号的写法照 `parseListItem` 里的 `range.lowerBound.line - 1`，在 `parse(markdown:)` 的顶层循环里取 `child.range`。
 - 阅读区一侧：`ReaderPieces` 已有每个块的字符起点（`starts`），加一个只读接口按块序号返回；字符位置转 y 用 `ReaderTextView.rect(forCharacterAt:)`。

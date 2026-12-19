@@ -1141,6 +1141,24 @@
         }
       }
     },
+    "prefsSyncScroll": {
+      "comment": "Settings toggle",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync scrolling in split view"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分屏时同步滚动"
+          }
+        }
+      }
+    },
     "prefsTheme": {
       "comment": "Settings row",
       "extractionState": "manual",

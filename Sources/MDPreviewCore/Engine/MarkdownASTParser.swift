@@ -1,14 +1,30 @@
 import Foundation
 import Markdown
 
+/// 顶层块在源码里占的行（0 基，闭区间）
+public struct SourceLineRange: Sendable, Hashable {
+    public var start: Int
+    public var end: Int
+
+    public init(start: Int, end: Int) {
+        self.start = start
+        self.end = end
+    }
+}
+
 /// 解析结果模型
 public struct ParsedDocument: Sendable {
     public let blocks: [MarkdownBlock]
+    /// 与 `blocks` 一一对应的源码行范围（分屏同步滚动用）。
+    /// 不放进 `MarkdownBlock`：块按内容比较，行号一变所有下方的块都会被当成改过
+    public let blockLines: [SourceLineRange]
     public let tocItems: [TOCItem]
     public let stats: DocumentStats
 
-    public init(blocks: [MarkdownBlock] = [], tocItems: [TOCItem] = [], stats: DocumentStats = DocumentStats()) {
+    public init(blocks: [MarkdownBlock] = [], blockLines: [SourceLineRange] = [],
+                tocItems: [TOCItem] = [], stats: DocumentStats = DocumentStats()) {
         self.blocks = blocks
+        self.blockLines = blockLines
         self.tocItems = tocItems
         self.stats = stats
     }
@@ -56,22 +72,38 @@ public struct MarkdownASTParser: Sendable {
         let document = Document(parsing: markdown, options: [.parseBlockDirectives, .parseSymbolLinks])
         let idGen = IDGen()
         var blocks: [MarkdownBlock] = []
+        var blockLines: [SourceLineRange] = []
         var rawTOC: [TOCItem] = []
         var headingIndex = 0
 
         for child in document.children {
             if let block = parseBlock(child, idGen: idGen, headingCounter: &headingIndex, tocList: &rawTOC, collectTOC: true) {
                 blocks.append(block)
+                blockLines.append(lineRange(of: child, after: blockLines.last))
             }
         }
 
         let result = ParsedDocument(
             blocks: blocks,
+            blockLines: blockLines,
             tocItems: buildHierarchy(from: rawTOC),
             stats: DocumentStats(text: markdown)
         )
         cache.setObject(ParsedDocumentBox(result), forKey: cacheKey)
         return result
+    }
+
+    /// 节点占的源码行（0 基）。swift-markdown 的结束位置在最后一个字符之后：
+    /// setext 标题、列表等以换行结尾的块，结束位置落在下一行第 1 列，那一行不算
+    static func lineRange(of markup: any Markup, after previous: SourceLineRange?) -> SourceLineRange {
+        guard let range = markup.range else {
+            let line = (previous?.end ?? -1) + 1
+            return SourceLineRange(start: line, end: line)
+        }
+        let start = range.lowerBound.line - 1
+        var end = range.upperBound.line - 1
+        if range.upperBound.column == 1 && end > start { end -= 1 }
+        return SourceLineRange(start: start, end: max(start, end))
     }
 
     // MARK: - Block

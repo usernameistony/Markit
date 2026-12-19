@@ -10,6 +10,8 @@ public enum PrefKey {
     public static let theme = "app.theme"
     public static let editorHighlighting = "editor.sourceHighlighting"
     public static let editorLineNumbers = "editor.lineNumbers"
+    /// 分屏时编辑区和阅读区同步滚动（2.1.5），默认开
+    public static let syncScroll = "split.syncScroll"
     /// 插入图片时的说明弹窗被用户选了「不再显示」
     public static let imageNoticeSuppressed = "editor.imageNoticeSuppressed"
     /// 沙盒里用户授权过的文件夹：路径 → security-scoped bookmark（见 `FolderAccess`）

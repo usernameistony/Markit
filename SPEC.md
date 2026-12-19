@@ -152,6 +152,7 @@ md-reader/
 | 查找 | 阅读区与编辑器都是 `NSTextView`，`usesFindBar`；`⌘F` 走系统菜单 |
 | 偏好设置 | `@AppStorage`；阅读区读 `ReaderStyle`，编辑器读字号 / 着色 / 行号；主题由 `ThemeController` 设 `NSApp.appearance` |
 | 编辑器安全 | `updateNSView` 仅在外部变更且不在编辑、不在组字时回灌；回灌后钳制并恢复选区 |
+| 分屏同步滚动 | `ScrollSyncController`（分屏时才挂上）：按源码行对齐两边。行号来自 `ParsedDocument.blockLines`；编辑区一个 TextKit 2 排版段落是一个源码行，阅读区在块的上下边界之间按行比例插值。只有用户滚动（滚轮、触控板、拖滚动条）驱动另一边；打字时阅读区跟到光标行；单击阅读区正文把编辑区光标移到对应行；组字时不动编辑区。偏好 `split.syncScroll`，默认开 |
 | 编辑器着色 | `renderingAttributesValidator`（显示层，不进 undo）；偏好开关装上 / 卸下 |
 | 编辑器行号 | `LineNumberRulerView`：只读 `textLayoutManager`（碰 `layoutManager` 会退回 TextKit 1）；按源码行编号，光标行加深 |
 | 热重载 | 每个 `fileURL` 一个 `FileMonitor`；无本地改动静默重载，冲突时询问，文件被删显示横幅 |
