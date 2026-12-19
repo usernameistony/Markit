@@ -73,4 +73,28 @@ struct PerfProbe {
         let full = Date().timeIntervalSince(t4)
         print("PERF incremental bytes=\(md.utf8.count) first=\(t1.timeIntervalSince(t0)) update(avg)=\(total / Double(rounds)) full=\(full)")
     }
+
+    @Test("分屏同步滚动换算耗时", .enabled(if: ProcessInfo.processInfo.environment["MDP_PERF"] != nil))
+    func scrollSync() throws {
+        let source = #filePath.replacingOccurrences(of: "Tests/MDPreviewCoreTests/PerfProbe.swift", with: "SampleDocument.md")
+        let one = try String(contentsOfFile: source, encoding: .utf8)
+        let md = Array(repeating: one, count: 60).joined(separator: "\n\n")
+        let t0 = Date()
+        let h = ScrollSyncViewTests.makeHarness(md)   // 含编辑区整篇排版、阅读区整篇排版
+        let t1 = Date()
+        let lines = Double(ScrollSyncMath.lineStarts(in: md).count)
+        var editorDrive: TimeInterval = 0, readerDrive: TimeInterval = 0
+        let rounds = 20
+        for r in 0..<rounds {
+            let line = lines * Double(r) / Double(rounds)
+            if let y = h.editor.syncY(forLine: line) { h.editorView.syncScroll(toTop: y) }
+            let a = Date()
+            h.controller.sync(from: .editor)
+            editorDrive += Date().timeIntervalSince(a)
+            let b = Date()
+            h.controller.sync(from: .reader)
+            readerDrive += Date().timeIntervalSince(b)
+        }
+        print("PERF scrollSync bytes=\(md.utf8.count) setup=\(t1.timeIntervalSince(t0)) editor→reader(avg)=\(editorDrive / Double(rounds)) reader→editor(avg)=\(readerDrive / Double(rounds))")
+    }
 }

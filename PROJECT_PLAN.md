@@ -66,11 +66,11 @@
 
 还要确认：从 1.5（没开沙盒）升级到 2.0 后，偏好设置在 `~/Library/Preferences`，沙盒版读的是容器里的那份，字体、主题等设置可能回到默认值。要在真实升级场景里验证；如果确实丢失，用 `container-migration.plist` 迁移。
 
-### v2.1 — 分屏同步、更完整的渲染（规划中，未开始）
+### v2.1 — 分屏同步、更完整的渲染（功能已完成，分支 `v2.1` 已推送，待合并和提审）
 
 2026-10-10 与用户讨论定下范围，2026-10-24 去掉保存一组。2.0.0 已上架，2.1 从 main 切新分支。
 2026-12-19 定走路径 A（D-011）：2.1.5 同步滚动、2.1.6 CJK 软换行、2.1.7 行内图片、2.1.8 HTML 块子集；2.1.9 数学公式拖久了放 2.2；预览窗口里直接编辑（实时渲染）不进 2.1。
-下面每一项都还没验证过，「做法」是思路，不是已经确认的实现。
+2.1.5–2.1.8、2.1.10 和 D-015 都已做完；分支 `v2.1` 2026-12-19 推到 GitHub。
 
 2.1.1–2.1.4（手动保存、定时保存、崩溃恢复、「未保存」提示）2026-10-24 取消，编号空着不复用。
 原因：iOS 上 `DocumentGroup` 没有关掉自动写盘的开关，手动保存要自己管草稿、后台被杀和离开文档的确认，代价大；
@@ -80,68 +80,37 @@
 
 | 项 | 内容 |
 | :-- | :-- |
-| **2.1.5 同步滚动** | 编辑区和阅读区现在是两个独立的滚动视图，没有联动；`MarkdownBlock` 里只有任务列表项带源码行号。做法：解析时给每个顶层块记起止行号（swift-markdown 的节点有 `range`）；两边各做「行号 ↔ y 坐标」换算，块内按比例插值；用户正在滚的一边驱动另一边，程序触发的滚动忽略，避免来回抖。偏好设置里加「同步滚动」开关，默认开。不用整篇百分比：图片、表格、代码块多的文档会错位。行号映射做好之后，「点阅读区跳到编辑区对应行」「打字时阅读区跟到正在改的块」都很便宜，顺手做。 |
+| **2.1.5 同步滚动** ✅ | 2026-12-19 已做（v2.1 分支），项目负责人在测试版里手动验证过。解析时给每个顶层块记源码行（`ParsedDocument.blockLines`，与 `blocks` 并列，不进 `MarkdownBlock`）；编辑区按 TextKit 2 排版段落（一段一个源码行）换算「行 ↔ y」，阅读区按块的上下边界在块内按行比例插值，块之间的空行对到块边界。`ScrollSyncController` 只让用户的滚动（滚轮 / 触控板含惯性、拖滚动条）驱动另一边，程序触发的滚动不回传；一边滚到底另一边也到底；大纲跳转后编辑区跟上。顺手做了：打字时阅读区把光标所在行对到与编辑区相同的高度；单击阅读区正文把编辑区光标移到对应行（不抢焦点）。输入法组字时不动编辑区。偏好「分屏时同步滚动」（`split.syncScroll`），默认开。测试在 `ScrollSyncTests`；`PerfProbe` 新增换算耗时（160KB：每次滚动约 0.2 / 1.5 毫秒）。 |
 
 **阅读区渲染**（`ReaderRenderer` 同时给 Quick Look 预览和缩略图用，这三项都会影响到它们；Quick Look 扩展没有网络权限，G16）
 
 | 项 | 内容 |
 | :-- | :-- |
-| **2.1.6 CJK 软换行** | 中文段落里的软换行现在渲染成空格（「行程。 数据」）。CJK 字符之间的软换行应该直接去掉。小改动，先做。 |
-| **2.1.7 行内图片** (G8) | 现在只有独占一段的图片按块渲染；行内图片是占位符，一段里有多张图按普通段落处理。改成在段落文字里用 `NSTextAttachment` 放图，复用 `renderImage` 的加载、失败占位和 `RemoteImageCache`。要定的：宽度上限（版心宽度）、与文字基线的对齐、alt 文字。要保证 1.5.1 的增量更新仍然成立：远程图片加载完只重渲染含图片的块，行内图片所在的段落也要走这条路。 |
-| **2.1.8 HTML 块** (G8) | 现在原样显示成等宽灰字。先做有限子集，不引入 WebView，也不用 `NSAttributedString(html:)`（它走 WebKit，只能在主线程）。候选子集：`<!-- 注释 -->` 隐藏；`<br>`；`<img src width>`；`<a href>`；`<kbd>`、`<sub>`、`<sup>`；`<p align="center">` 居中；`<details><summary>` 折叠。其他标签仍按现在的方式原样显示。行内 HTML（swift-markdown 的 `InlineHTML`）一并处理。具体子集做之前再确认。 |
-| **2.1.9 数学公式** | `$…$` 行内、`$$…$$` 块级。swift-markdown 不解析公式，要在文本层识别：代码块和行内代码里不识别；行内 `$` 要求开头后不是空白、结尾前不是空白且后面不是数字，避免把「$5 和 $10」当公式。渲染不用 WebView，需要原生排版 LaTeX 的库，候选是 SwiftMath（CoreText，MIT）——**未验证**它的 macOS 支持、公式覆盖面和体积。静态链接会同时进 App 和两个扩展（G17），也要核对它的隐私清单要求。编辑区的源码着色是否给 `$` 着色，到时再定。 |
+| **2.1.6 CJK 软换行** ✅ | 2026-12-19 已做（v2.1 分支）。规则见 D-012：两边都是 CJK（汉字、假名、全角标点、`“” ‘’ … —`）时去掉软换行，谚文、数字、拉丁字母一侧保留空格。`AttributedStringBuilder.joinInlines` 拼接兄弟行内节点时按已拼好的前后字符判断，所以加粗、链接等嵌套节点也适用。测试在 `ParserTests` 的「CJK 软换行」，手动快照 `reader-cjk-softbreak.png`。Quick Look 共用这段代码，发布前手动看。 |
+| **2.1.7 行内图片** (G8) ✅ | 2026-12-19 已做（v2.1 分支）。规则见 D-014。解析时段落里的图片变成一个 U+FFFC 占位字符，带自定义属性 `MDInlineImageKey`（source、alt、宽度）；`ReaderRenderer.inline` 把它换成 `FittingImageAttachment`（宽度上限是行宽，原点 y = 0 即底边贴基线），alt 写进图片的无障碍描述和悬停提示；加载、失败占位、`RemoteImageCache` 与块级图片共用 `loadImage`。只有一张图的段落仍是图片块（带 alt 说明文字）。外层链接（徽章写法 `[![](…)](…)`）保留。`containsImage` / `containsLocalImage` 也看段落、标题、表格单元格里的行内图片，远程图加载完只重渲染这些块，文件夹授权提示条也认它们。标题里的图片在大纲里显示 alt。测试在 `InlineImageTests`。 |
+| **2.1.8 HTML 块** (G8) ✅ | 2026-12-19 已做（v2.1 分支），子集见 D-013。手写的小标签扫描器 `HTMLSubset`，不用 WebView、不用 `NSAttributedString(html:)`。行内 HTML（swift-markdown 把开、关标签各给成一个 `InlineHTML` 节点）：注释隐藏，`<br>` 换行，`<kbd>` 按行内代码样式，`<sub>` / `<sup>` 缩小并偏移基线，`<a href>` 给中间内容加链接，`<img src width alt>` 变成行内图片；子集外的标签仍原样灰字。HTML 块：只有注释时不显示；全部标签都在子集里（另认 `<p>`，`align="center"` / `right` 生效）时按 HTML 空白规则转成段落；有子集外标签时整块原样显示。`<details><summary>`：解析器把开头的 HTML 块、中间的 Markdown 块和单独一行的 `</details>` 合成一个可折叠块（支持嵌套、`open` 属性，没有 `<summary>` 时摘要是「详细信息」；找不到结束标签时不成组）；阅读区点摘要行展开 / 收起，状态按「摘要文字 + 第几次出现」记住，编辑文字后保持，不写回文件；打印、Quick Look 按源码里的状态。里面的标题不进大纲。测试在 `HTMLSubsetTests`。 |
+| **2.1.9 数学公式**（移到 2.2，D-011） | `$…$` 行内、`$$…$$` 块级。swift-markdown 不解析公式，要在文本层识别：代码块和行内代码里不识别；行内 `$` 要求开头后不是空白、结尾前不是空白且后面不是数字，避免把「$5 和 $10」当公式。渲染不用 WebView，需要原生排版 LaTeX 的库，候选是 SwiftMath（CoreText，MIT）——**未验证**它的 macOS 支持、公式覆盖面和体积。静态链接会同时进 App 和两个扩展（G17），也要核对它的隐私清单要求。编辑区的源码着色是否给 `$` 着色，到时再定。 |
+| **2.1.10 点图片看大图** ✅ | 2026-12-19 加进 2.1 并做完（D-016，v2.1 分支；原在「暂不排期」）。点阅读区里的图片（块级和段落里的，链接里的除外，那些点了走链接）在阅读区上盖一层几乎不透明的深色浮层 `ImageLightbox`：放不下时缩到适合大小；放得下时按屏幕像素 1:1 显示（72 dpi 的图在 Retina 屏上若按 1 像素 = 1 点会被放大成 2×2 而发软），但不小于 400 点、不超过 1 像素 = 1 点（小图不放大）；双指缩放、`+` / `-` 键缩放、`0` 键回到适合大小；`Esc`、空格、点图片外的空白或右上角按钮关闭；有 alt 时在下方显示。「减少动态效果」下不做淡入淡出。App 阅读区里的图片带手形光标（`ReaderRenderer.interactiveImages`），Quick Look、打印不带。测试在 `ImageLightboxTests`。2026-12-19 项目负责人在测试版里手动看过，通过。 |
 
-2.1.5 是重点，iOS 版的开合衔接也要用它的行号映射（见下面「iOS / iPadOS 版」）。如果拖得太久，数学公式最先往后放（2.2）。
+2026-12-19 另做：阅读区 H1 / H2 标题下方不再画分隔线（D-015，v2.1 分支）。
 
-测试：`ParserTests` 加公式、HTML、行内图片用例；`ReaderRendererTests` / `ReaderPiecesTests` 覆盖新块在增量更新里的 `rendersSame`；`SnapshotTests` 补快照；`PerfProbe` 复查 160KB 文档的增量更新耗时不退化；Quick Look 扩展手动看一遍。编辑区的任何改动都不能干扰输入法组字（v1.1 回归过）。
+#### 发布前待办
 
-#### 2.1 开工任务单（2026-12-19 读代码后补，路径 A，见 D-011）
+- 流程：分支 `v2.1` 推送 → CI 绿 → 本地 `merge --no-ff` 进 main → push。`ci.yml` 已加上 `v2.1`。
+- 手动复查 Quick Look 预览和缩略图（共用 `ReaderRenderer`）：CJK 软换行、行内图片、HTML 子集、`<details>` 按源码状态、标题下无分隔线；打印 / 导出 PDF 同样看一遍。
+- 版本号改 `2.1.0`（`project.yml` 的 `MARKETING_VERSION`，改后重跑 `xcodegen generate`）；`CURRENT_PROJECT_VERSION` 要比已上传的大。
+- App Store Connect：D-007 的三个网址；商店截图和「新增内容」；`MDP_PERF=1 swift test --filter PerfProbe` 复查（2026-12-19 是约 24 毫秒）。
+- 归档、上传在项目负责人自己的终端里跑（`./archive_app_store.sh --upload`）。
 
-下面的落点已对照源码核对过；「建议」和「默认」是 Claude 的建议，Tony 没确认过，开工前可以改。
-
-**顺序**：2.1.6 → 2.1.5 → 2.1.7 → 2.1.8。2.1.6 最小，先做，顺便熟悉解析和渲染；2.1.5 是重点；2.1.9 数学公式不在 2.1 范围。
-
-**开工前要定的**（不定就按默认）
-
-1. CJK 软换行规则。默认：软换行前后两个字符都是 CJK（汉字、假名、谚文、全角标点）时去掉，其余情况保留空格。
-2. HTML 子集（2.1.8）。默认：注释隐藏、`<br>`、`<kbd>` / `<sub>` / `<sup>`、`<img src width>`、`<a href>`、`<p align="center">`；`<details><summary>` 最重（要折叠状态和点击交互），建议放到最后，赶不上就移到 2.2。
-3. 行内图片（2.1.7）。默认：宽度上限等于版心宽度，图片底边贴文字基线，alt 文字作为无障碍描述。
-
-**2.1.6 CJK 软换行**
-
-- 落点：`Engine/AttributedStringBuilder.swift`，`SoftBreak` 现在一律返回空格。用 swift-markdown 的兄弟节点取前后文字的末尾和开头字符判断。
-- 测试：`ParserTests` 加中文、中英混排、中文接数字、列表项内、引用内的用例；`SnapshotTests` 补一张。Quick Look 共用这段代码，手动看一遍。
-- 验收：「行程。↵数据」渲染成「行程。数据」；「中文↵English」仍保留空格。
-
-**2.1.5 同步滚动**
-
-- 行号放哪：在 `ParsedDocument` 里加一个并行数组（每个顶层块的起止行，0 基），**不要放进 `MarkdownBlock` 枚举**。枚举是 `Hashable`，`NativeReaderView` 里 `pieces.blocks == blocks` 会因行号变化变成不相等，`rendersSame` 的设计也是不比较行号。取行号的写法照 `parseListItem` 里的 `range.lowerBound.line - 1`，在 `parse(markdown:)` 的顶层循环里取 `child.range`。
-- 阅读区一侧：`ReaderPieces` 已有每个块的字符起点（`starts`），加一个只读接口按块序号返回；字符位置转 y 用 `ReaderTextView.rect(forCharacterAt:)`。
-- 编辑区一侧：TextKit 2，用 `textLayoutManager` 按行找 fragment 的 frame；`LineNumberRulerView` 已经做了「行 → y」，可参考。注意只碰 `textLayoutManager`，碰 `layoutManager` 会退回 TextKit 1。
-- 联动：两个滚动视图各自已监听 `boundsDidChange`（`NativeEditorView.didScroll`、`NativeReaderView` 的 `boundsChanged`）。两边在 `MainDocumentView` 的 `.split` 里并列，共享状态放在这一层（一个小的 `@MainActor` 协调对象）。用户正在滚的一边驱动另一边；程序触发的滚动打标记，忽略紧接着的那一次 bounds 变化，避免来回抖。块内按行比例插值。
-- 偏好：「同步滚动」开关，默认开；新键加进 `PrefKey`，界面文字走 `Localizable.xcstrings` 和 `L`（`HardcodedStringGuard` 会拦硬编码）。
-- 顺手做：点阅读区跳到编辑区对应行；打字时阅读区跟到正在改的块。
-- 验收：分屏下滚编辑区，阅读区里对应块的顶端和编辑区顶部那一行所在的块对齐，反向同理；图片、表格、代码块多的文档里不错位；不抖动；关开关后两边独立；输入法组字时不回写滚动。
-- 测试：行号映射是纯函数，单测覆盖嵌套列表、引用、围栏代码块、setext 标题、HTML 块、空文档、末尾无换行；`MDP_PERF=1 swift test --filter PerfProbe` 复查 160KB 文档增量更新仍约 30 毫秒。
-
-**2.1.7 行内图片**
-
-- 落点：`AttributedStringBuilder` 里 `Image` 现在返回「🖼️ [alt]」占位文字；`MarkdownASTParser.imageOnlyBlock` 对多图段落直接返回 nil。语义字符串里需要一个自定义属性带上 source 和 alt，渲染器转换时插 `NSTextAttachment`，复用 `ReaderRenderer.renderImage` 的加载、失败占位和 `RemoteImageCache`。
-- 坑：`MarkdownBlock.containsImage` 只认 `.image` 块。含行内图片的段落也要算，否则远程图片加载完不会重渲染这个段落（增量更新的 `rerender(where:)` 靠它挑块）。`containsLocalImage` 同理，文件夹授权提示条也靠它。
-- 验收：一段里多张图、图文混排都能显示；失败显示占位；远程图片加载完只重渲染含图的块；160KB 增量更新耗时不退化；Quick Look 里远程图显示占位（G16，接受）。
-
-**2.1.8 HTML 块**
-
-- 落点：块级是 `MarkdownASTParser` 的 `.html(raw)` 和 `ReaderRenderer` 里 `.html` 一支（现在等宽灰字）；行内是 `AttributedStringBuilder` 里的 `InlineHTML`（现在灰字原样）。不用 WebView，不用 `NSAttributedString(html:)`。建议手写一个小的标签扫描器，只认子集内的标签，其余仍原样显示。
-- 测试：`ParserTests` 加用例；`ReaderRendererTests` / `ReaderPiecesTests` 覆盖 `rendersSame`。
-
-**通用注意**
+**开发时的注意**（2.2 及以后同样适用）
 
 - 编辑区的任何改动都不能干扰输入法组字（v1.1 回归过）。
-- 不加依赖。新增界面文字走 `Localizable.xcstrings`（`en` + `zh-Hans`）。
+- 不加依赖。新增界面文字走 `Localizable.xcstrings`（`en` + `zh-Hans`）和 `L`。
 - 在 Xcode 里构建会弄脏两个 `.xcstrings` 和共享 scheme，提交前 `git checkout --`；不要接受去掉 `nonisolated(unsafe)` 的 fix-it。
-- 流程：2.1 分支 `v2.1`，推分支 → CI 绿 → 本地 `merge --no-ff` → push。`ci.yml` 已加上 `v2.1`。
-- 提审前：版本号改 `2.1.0`（`project.yml` 的 `MARKETING_VERSION`，改后重跑 `xcodegen generate`）；`BUILD_NUMBER` 要比已上传的大；D-007 的商店网址；更新商店截图和「新增内容」；`MDP_PERF` 和 Quick Look 手动复查。
+
+### v2.2（候选，未开始）
+
+- 数学公式：原 2.1.9，2026-12-19 按 D-011 移过来，思路见上面 v2.1 表格里的 2.1.9 一行。
 
 ### iOS / iPadOS 版（规划中，未开始）
 
@@ -157,7 +126,7 @@
 
 **主要难点：阅读区**
 
-`ReaderRenderer` 用 `NSTextBlock` / `NSTextTable` 画代码块、引用、标题线、分割线和表格，这两个只有 macOS 有。
+`ReaderRenderer` 用 `NSTextBlock` / `NSTextTable` 画代码块、引用、分割线和表格，这两个只有 macOS 有。
 iOS 上的思路：渲染器先产出平台无关的块描述（自定义属性标出「代码块 / 引用第 N 层 / 表格」），两个后端各自落地——
 Mac 继续用 `NSTextBlock`（TextKit 1）；iOS 用 TextKit 2 的 `UITextView`，自定义 `NSTextLayoutFragment` 画底色和边框，
 表格做成 attachment 视图（`NSTextAttachmentViewProvider`），表格里的文字不能和正文连着选。要先做原型。
@@ -209,7 +178,6 @@ Mac 继续用 `NSTextBlock`（TextKit 1）；iOS 用 TextKit 2 的 `UITextView`�
 
 - 核心库改动态框架（G17）；代码高亮改词法分析（G10）。
 - 手动保存、定时保存（原 2.1.1–2.1.4，2026-10-24 取消，原因见 v2.1）。
-- 图片点击查看（G8 的一部分）。
 - 编辑器当前行整行高亮（需要换掉 `scrollableTextView()`，v1.2 试过会冲突）；括号自动配对（易与输入法冲突）。
 - RTL 审查、更多语言（`ja` / `ko` / `de` / `fr`）。
 - Markdown 方言开关（脚注、定义列表、`[[wiki]]` 链接）。

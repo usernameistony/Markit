@@ -6,6 +6,8 @@ public extension NSAttributedString.Key {
     static let mdTaskOrdinal = NSAttributedString.Key("MDPreview.taskOrdinal")
     /// 任务复选框字符：当前勾选状态（Bool）
     static let mdTaskChecked = NSAttributedString.Key("MDPreview.taskChecked")
+    /// `<details>` 摘要行：折叠块的 key（String），点击后展开 / 收起
+    static let mdDetailsKey = NSAttributedString.Key("MDPreview.detailsKey")
 }
 
 /// 渲染结果：整篇文档一个 `NSAttributedString`，外加标题位置表（TOC 跳转 / 滚动联动用）
@@ -43,6 +45,8 @@ public struct ReaderRenderer {
     public let style: ReaderStyle
     public let baseURL: URL?
     public weak var imageProvider: (any ReaderImageProvider)?
+    /// 图片可点开看大图（2.1.10）：给图片加手形光标。只有 App 的阅读区打开；Quick Look、打印不打开
+    public var interactiveImages = false
 
     public init(style: ReaderStyle, baseURL: URL? = nil, imageProvider: (any ReaderImageProvider)? = nil) {
         self.style = style
@@ -181,6 +185,10 @@ public struct ReaderRenderer {
     private func inline(_ source: AttributedString, font: NSFont, color: NSColor) -> NSMutableAttributedString {
         let out = NSMutableAttributedString()
         for run in source.runs {
+            if let image = run[MDInlineImageKey.self] {
+                out.append(inlineImage(image, font: font, link: run.link))
+                continue
+            }
             let text = String(source.characters[run.range])
             let intent = run.inlinePresentationIntent ?? []
             var f = font
@@ -190,8 +198,16 @@ public struct ReaderRenderer {
             }
             if intent.contains(.stronglyEmphasized) { f = withTraits(f, .bold) }
             if intent.contains(.emphasized) { f = withTraits(f, .italic) }
+            let script = run[MDScriptKey.self]
+            if script != nil {
+                f = NSFont(descriptor: f.fontDescriptor, size: (f.pointSize * 0.75).rounded()) ?? f
+            }
 
             var attrs: [NSAttributedString.Key: Any] = [.font: f, .foregroundColor: color]
+            if let script {
+                // 上标抬到约正文 x 高度处，下标略低于基线
+                attrs[.baselineOffset] = script > 0 ? (font.pointSize * 0.35).rounded() : -(font.pointSize * 0.15).rounded()
+            }
             if intent.contains(.strikethrough) {
                 attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
                 attrs[.foregroundColor] = NSColor.secondaryLabelColor
@@ -202,6 +218,15 @@ public struct ReaderRenderer {
             out.append(NSAttributedString(string: text, attributes: attrs))
         }
         return out
+    }
+
+    /// `<p align>` 转来的段落对齐（2.1.8）
+    private static func alignment(of attributed: AttributedString) -> NSTextAlignment {
+        switch attributed.runs.first?[MDAlignmentKey.self] {
+        case .center?: return .center
+        case .right?: return .right
+        default: return .natural
+        }
     }
 
     private func plain(_ s: String, font: NSFont, color: NSColor) -> NSMutableAttributedString {
@@ -258,7 +283,7 @@ public struct ReaderRenderer {
 
         case .paragraph(_, let attributed):
             let content = inline(attributed, font: bodyFont(), color: ctx.color)
-            emit(content, paragraph: paragraphStyle(ctx: ctx), into: &state)
+            emit(content, paragraph: paragraphStyle(ctx: ctx, alignment: Self.alignment(of: attributed)), into: &state)
 
         case .codeBlock(_, _, _, let highlighted):
             renderCode(highlighted, ctx: ctx, into: &state)
@@ -301,6 +326,20 @@ public struct ReaderRenderer {
         case .image(_, let source, let alt):
             renderImage(source: source, alt: alt, ctx: ctx, into: &state)
 
+        case .details(_, let key, let summary, let isOpen, let blocks):
+            // 摘要行：三角 + 摘要文字，整行可点；展开时内容缩进一级
+            let content = disclosure(isOpen: isOpen, font: bodyFont())
+            content.append(inline(summary, font: bodyFont(weight: .semibold), color: ctx.color))
+            let range = NSRange(location: 0, length: content.length)
+            content.addAttribute(.mdDetailsKey, value: key, range: range)
+            content.addAttribute(.cursor, value: NSCursor.pointingHand, range: range)
+            emit(content, paragraph: paragraphStyle(ctx: ctx, after: isOpen ? listGap : 0), into: &state)
+            if isOpen {
+                var inner = ctx
+                inner.indent = ctx.indent + (bodySize * 1.1).rounded()
+                renderBlocks(blocks, ctx: inner, into: &state)
+            }
+
         case .html(_, let raw):
             let trimmed = raw.hasSuffix("\n") ? String(raw.dropLast()) : raw
             let content = plain(trimmed, font: codeFont(), color: .secondaryLabelColor)
@@ -326,24 +365,10 @@ public struct ReaderRenderer {
         let content = inline(attributed, font: font, color: ctx.color)
         let before = state.out.length == 0 && state.atDocumentStart ? 0 : (bodySize * (level <= 2 ? 1.3 : 0.9)).rounded()
 
-        var extra: [NSTextBlock] = []
-        var beforeSpacing = before
-        if level <= 2 {
-            // H1 / H2 下方一条细分隔线（NSTextBlock 下边框）
-            let rule = fullWidthBlock()
-            rule.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)
-            rule.setBorderColor(Self.borderColor, for: .maxY)
-            rule.setWidth(bodySize * 0.3, type: .absoluteValueType, for: .padding, edge: .maxY)
-            rule.setWidth(before, type: .absoluteValueType, for: .margin, edge: .minY)
-            rule.setWidth(bodySize * 0.5, type: .absoluteValueType, for: .margin, edge: .maxY)
-            extra = [rule]
-            beforeSpacing = 0
-        }
-
+        // 标题下方不画分隔线（D-015）；分隔线只来自源码里的 `---`
         state.headingOffsets.append(state.out.length)
-        emit(content, paragraph: paragraphStyle(ctx: ctx, lineHeight: 1.15, before: beforeSpacing,
-                                                after: level <= 2 ? 0 : bodySize * 0.35,
-                                                extraBlocks: extra),
+        emit(content, paragraph: paragraphStyle(ctx: ctx, lineHeight: 1.15, before: before,
+                                                after: bodySize * (level <= 2 ? 0.6 : 0.35)),
              into: &state)
     }
 
@@ -501,6 +526,23 @@ public struct ReaderRenderer {
         }
     }
 
+    /// `<details>` 摘要行前的箭头（SF Symbol，和复选框一样按字号垂直居中）
+    private func disclosure(isOpen: Bool, font: NSFont) -> NSMutableAttributedString {
+        let attachment = NSTextAttachment()
+        let config = NSImage.SymbolConfiguration(pointSize: (font.pointSize * 0.75).rounded(), weight: .semibold)
+            .applying(.init(paletteColors: [.secondaryLabelColor]))
+        if let image = NSImage(systemSymbolName: isOpen ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
+            .withSymbolConfiguration(config) {
+            attachment.image = image
+            let size = image.size
+            attachment.bounds = NSRect(x: 0, y: (font.capHeight - size.height) / 2, width: size.width, height: size.height)
+        }
+        let s = NSMutableAttributedString(attachment: attachment)
+        s.append(NSAttributedString(string: "\u{00A0}\u{00A0}"))
+        s.addAttribute(.font, value: font, range: NSRange(location: 0, length: s.length))
+        return s
+    }
+
     private func checkbox(checked: Bool, ordinal: Int, clickable: Bool, font: NSFont) -> NSMutableAttributedString {
         let attachment = NSTextAttachment()
         let symbol = checked ? "checkmark.square.fill" : "square"
@@ -539,7 +581,8 @@ public struct ReaderRenderer {
         return nil
     }
 
-    private func renderImage(source: String?, alt: String, ctx: Context, into state: inout State) {
+    /// 取图片：本地同步读，远程走 `imageProvider`（未命中时它在后台加载）。失败时返回占位说明
+    private func loadImage(_ source: String?) -> (image: NSImage?, failure: String?) {
         let url = resolveImageURL(source)
         var image: NSImage?
         var failure: String?
@@ -557,7 +600,39 @@ public struct ReaderRenderer {
         } else {
             failure = L.imageInvalidPath
         }
+        return (image, failure)
+    }
 
+    /// 段落里的图片（2.1.7，D-014）：宽度上限是版心宽度（`FittingImageAttachment` 按行宽缩小），
+    /// 底边贴文字基线，alt 文字作为无障碍描述和悬停提示。取不到时显示和块级图片一样的占位文字
+    private func inlineImage(_ inline: InlineImage, font: NSFont, link: URL?) -> NSAttributedString {
+        let (image, failure) = loadImage(inline.source)
+        let content: NSMutableAttributedString
+        if let image {
+            let attachment = FittingImageAttachment()
+            // 复制一份再写无障碍描述：远程图片的 NSImage 是缓存里共用的
+            let described = (image.copy() as? NSImage) ?? image
+            if !inline.alt.isEmpty { described.accessibilityDescription = inline.alt }
+            attachment.image = described
+            attachment.preferredWidth = inline.width.map { CGFloat($0) }
+            content = NSMutableAttributedString(attachment: attachment)
+            content.addAttribute(.font, value: font, range: NSRange(location: 0, length: content.length))
+        } else {
+            content = plain("🖼 " + L.imagePlaceholder(failure ?? L.imageLoadFailed, alt: inline.alt),
+                            font: bodyFont(size: (font.pointSize * 0.85).rounded()), color: .secondaryLabelColor)
+        }
+        let range = NSRange(location: 0, length: content.length)
+        if !inline.alt.isEmpty { content.addAttribute(.toolTip, value: inline.alt, range: range) }
+        if let link {
+            content.addAttribute(.link, value: link, range: range)
+        } else if image != nil, interactiveImages {
+            content.addAttribute(.cursor, value: NSCursor.pointingHand, range: range)
+        }
+        return content
+    }
+
+    private func renderImage(source: String?, alt: String, ctx: Context, into state: inout State) {
+        let (image, failure) = loadImage(source)
         let para = paragraphStyle(ctx: ctx, lineHeight: 1)
         if let image {
             let attachment = FittingImageAttachment()
@@ -565,6 +640,9 @@ public struct ReaderRenderer {
             let content = NSMutableAttributedString(attachment: attachment)
             if !alt.isEmpty {
                 content.addAttribute(.toolTip, value: alt, range: NSRange(location: 0, length: content.length))
+            }
+            if interactiveImages {
+                content.addAttribute(.cursor, value: NSCursor.pointingHand, range: NSRange(location: 0, length: content.length))
             }
             emit(content, paragraph: para, into: &state)
             if !alt.isEmpty {
@@ -601,8 +679,12 @@ extension NSColor {
     }
 }
 
-/// 图片附件：宽度超过行宽时等比缩小，窗口变窄也跟着缩
+/// 图片附件：宽度超过行宽时等比缩小，窗口变窄也跟着缩。
+/// 原点 y = 0：图片底边落在文字基线上（行内图片，D-014）
 final class FittingImageAttachment: NSTextAttachment {
+    /// 指定宽度（HTML `<img width>`）；仍不超过行宽
+    var preferredWidth: CGFloat?
+
     override func attachmentBounds(for textContainer: NSTextContainer?,
                                    proposedLineFragment lineFrag: NSRect,
                                    glyphPosition position: CGPoint,
@@ -611,8 +693,8 @@ final class FittingImageAttachment: NSTextAttachment {
             return super.attachmentBounds(for: textContainer, proposedLineFragment: lineFrag,
                                           glyphPosition: position, characterIndex: charIndex)
         }
-        let maxWidth = max(40, lineFrag.width - 4)
-        let scale = min(1, maxWidth / size.width)
+        let maxWidth = min(max(40, lineFrag.width - 4), preferredWidth ?? .greatestFiniteMagnitude)
+        let scale = (preferredWidth != nil && size.width < maxWidth) ? maxWidth / size.width : min(1, maxWidth / size.width)
         return NSRect(x: 0, y: 0, width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
     }
 }

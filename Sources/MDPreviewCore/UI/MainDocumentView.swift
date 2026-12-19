@@ -7,6 +7,8 @@ public struct MainDocumentView: View {
     public var fileURL: URL?
 
     @StateObject private var state = EditorState()
+    /// 分屏同步滚动（2.1.5）
+    @StateObject private var scrollSync = ScrollSyncController()
     @AppStorage(PrefKey.fontSize) private var fontSize = Double(ReaderStyle.default.fontSize)
     @AppStorage(PrefKey.editorHighlighting) private var editorHighlighting = false
     @AppStorage(PrefKey.editorLineNumbers) private var editorLineNumbers = true
@@ -148,11 +150,13 @@ public struct MainDocumentView: View {
     }
 
     private var editor: some View {
-        NativeEditorView(text: $document.text,
-                         fontSize: max(10, CGFloat(fontSize) - 1.5),
-                         highlighting: editorHighlighting,
-                         lineNumbers: editorLineNumbers,
-                         documentURL: fileURL)
+        var view = NativeEditorView(text: $document.text,
+                                    fontSize: max(10, CGFloat(fontSize) - 1.5),
+                                    highlighting: editorHighlighting,
+                                    lineNumbers: editorLineNumbers,
+                                    documentURL: fileURL)
+        view.scrollSync = state.viewMode == .split ? scrollSync : nil
+        return view
     }
 
     private var fileMissingBanner: some View {
@@ -258,7 +262,7 @@ public struct MainDocumentView: View {
     }
 
     private var reader: some View {
-        NativeReaderView(
+        var view = NativeReaderView(
             parsedDoc: parsedDoc,
             targetScrollId: $state.targetScrollId,
             activeHeadingId: $state.activeHeadingId,
@@ -267,6 +271,8 @@ public struct MainDocumentView: View {
                 Task { @MainActor in toggleTask(sourceLine: line, newChecked: checked) }
             }
         )
+        view.scrollSync = state.viewMode == .split ? scrollSync : nil
+        return view
     }
 
     // MARK: - 解析（250ms 防抖；大文档后台解析）

@@ -14,6 +14,8 @@ public struct NativeEditorView: NSViewRepresentable {
     public var lineNumbers: Bool
     /// 文档在磁盘上的位置（粘贴图片时存到它旁边的 assets/）；未保存为 nil
     public var documentURL: URL?
+    /// 分屏时的同步滚动（2.1.5）；单栏时为 nil
+    var scrollSync: ScrollSyncController?
 
     public init(text: Binding<String>, fontSize: CGFloat = 13.5, highlighting: Bool = false,
                 lineNumbers: Bool = true, documentURL: URL? = nil) {
@@ -76,6 +78,9 @@ public struct NativeEditorView: NSViewRepresentable {
     public func updateNSView(_ nsView: NSScrollView, context: Context) {
         guard let textView = nsView.documentView as? NSTextView else { return }
         context.coordinator.parent = self
+        if let scrollSync, scrollSync.editor !== context.coordinator {
+            scrollSync.editor = context.coordinator
+        }
 
         let font = Self.editorFont(size: fontSize)
         if textView.font != font { textView.font = font }
@@ -90,6 +95,8 @@ public struct NativeEditorView: NSViewRepresentable {
         // 外部改动（热重载、分屏里勾选任务）本身也能撤销
         let selectedRanges = textView.selectedRanges
         let change = TextDiff.change(from: textView.string, to: text)
+        context.coordinator.isApplyingExternalChange = true
+        defer { context.coordinator.isApplyingExternalChange = false }
         if textView.shouldChangeText(in: change.range, replacementString: change.replacement) {
             textView.replaceCharacters(in: change.range, with: change.replacement)
             textView.didChangeText()
@@ -109,6 +116,7 @@ public struct NativeEditorView: NSViewRepresentable {
         if highlighting {
             context.coordinator.recomputeTokens(for: text)
         }
+        context.coordinator.invalidateSyncLines()
         context.coordinator.ruler?.textDidChange()
     }
 
@@ -121,6 +129,8 @@ public struct NativeEditorView: NSViewRepresentable {
         var parent: NativeEditorView
         weak var textView: NSTextView?
         private(set) var isEditing = false
+        /// 正在把外部改动（热重载、阅读区里勾选任务）灌进编辑器：这不算打字，阅读区不跟光标
+        var isApplyingExternalChange = false
 
         /// 编辑器自己的撤销管理器，与编辑器同生共死。
         ///
@@ -152,8 +162,12 @@ public struct NativeEditorView: NSViewRepresentable {
         public func textDidChange(_ notification: Notification) {
             guard let tv = notification.object as? NSTextView else { return }
             ruler?.textDidChange()
+            invalidateSyncLines()
             // 组字未提交时不写回，避免拼音输入被打断
             if tv.hasMarkedText() { return }
+            if let scrollSync = parent.scrollSync, !isApplyingExternalChange, let follow = caretFollow() {
+                scrollSync.editorDidType(line: follow.line, offset: follow.offset)
+            }
             let newText = tv.string
             if parent.text != newText {
                 parent.text = newText
@@ -212,6 +226,41 @@ public struct NativeEditorView: NSViewRepresentable {
 
         @objc func didScroll(_ note: Notification) {
             ruler?.needsDisplay = true
+            parent.scrollSync?.paneDidScroll(.editor)
+        }
+
+        // MARK: - 同步滚动（2.1.5）
+
+        private var cachedLineStarts: [Int]?
+
+        /// 各源码行起点；文本变了就作废
+        var syncLineStarts: [Int] {
+            if let cachedLineStarts { return cachedLineStarts }
+            let starts = ScrollSyncMath.lineStarts(in: textView?.string ?? "")
+            cachedLineStarts = starts
+            return starts
+        }
+
+        func invalidateSyncLines() { cachedLineStarts = nil }
+
+        /// 光标所在行，以及这一行离视口顶部的距离。只看视口里已经排好的段落，不触发整篇排版
+        private func caretFollow() -> (line: Double, offset: CGFloat)? {
+            guard let tv = textView, let tlm = tv.textLayoutManager, let tcm = tlm.textContentManager,
+                  let scrollView = tv.enclosingScrollView else { return nil }
+            let caret = tv.selectedRange().location
+            let line = ScrollSyncMath.lineIndex(forOffset: caret, lineStarts: syncLineStarts)
+            guard let location = tcm.location(tlm.documentRange.location, offsetBy: syncLineStarts[line]),
+                  let fragment = tlm.textLayoutFragment(for: location) else { return nil }
+            let y = fragment.layoutFragmentFrame.minY + tv.textContainerOrigin.y
+            return (Double(line), y - scrollView.syncTop)
+        }
+
+        /// 把光标放到某一行开头（不改变焦点）
+        func placeCaret(atLine line: Int) {
+            guard let tv = textView, !tv.hasMarkedText() else { return }
+            let starts = syncLineStarts
+            let index = min(max(line, 0), starts.count - 1)
+            tv.setSelectedRange(NSRange(location: starts[index], length: 0))
         }
 
         // MARK: - 源码着色
@@ -301,6 +350,58 @@ public struct NativeEditorView: NSViewRepresentable {
                 return [.foregroundColor: NSColor.tertiaryLabelColor]
             }
         }
+    }
+}
+
+extension NativeEditorView.Coordinator: ScrollSyncPane {
+    var syncScrollView: NSScrollView? { textView?.enclosingScrollView }
+
+    var isComposing: Bool { textView?.hasMarkedText() ?? false }
+
+    /// TextKit 2 里一个排版段落就是一个源码行（以换行分隔），段落内按高度比例取小数
+    func syncLine(atY y: CGFloat) -> Double? {
+        guard let tv = textView, let tlm = tv.textLayoutManager else { return nil }
+        let local = max(0, y - tv.textContainerOrigin.y)
+        guard let fragment = tlm.textLayoutFragment(for: CGPoint(x: 0, y: local)) else {
+            return Double(syncLineStarts.count - 1)
+        }
+        let offset = tlm.offset(from: tlm.documentRange.location, to: fragment.rangeInElement.location)
+        let line = ScrollSyncMath.lineIndex(forOffset: offset, lineStarts: syncLineStarts)
+        let frame = fragment.layoutFragmentFrame
+        let fraction = frame.height > 0 ? min(max((local - frame.minY) / frame.height, 0), 1) : 0
+        return Double(line) + Double(fraction)
+    }
+
+    func syncY(forLine line: Double) -> CGFloat? {
+        guard let tv = textView, let tlm = tv.textLayoutManager, let tcm = tlm.textContentManager else { return nil }
+        let starts = syncLineStarts
+        let clamped = min(max(line, 0), Double(starts.count - 1))  // 先夹住再转 Int，避免溢出
+        let index = Int(clamped.rounded(.down))
+        let fraction = CGFloat(min(max(line - Double(index), 0), 1))
+        let docStart = tlm.documentRange.location
+        guard let location = tcm.location(docStart, offsetBy: starts[index]) else { return nil }
+        // 先把这一行及以前的内容排好：没排过的段落高度是估算的，y 会不准
+        let end = index + 1 < starts.count ? tcm.location(docStart, offsetBy: starts[index + 1]) : nil
+        if let range = NSTextRange(location: docStart, end: end ?? tlm.documentRange.endLocation) {
+            tlm.ensureLayout(for: range)
+        }
+        // 文本视图的高度由 TextKit 2 按排版结果（含估算）更新；还没跟上时先撑高，否则滚不到这一行。只增不减
+        let needed = tlm.usageBoundsForTextContainer.maxY + tv.textContainerInset.height * 2
+        if needed > tv.frame.height {
+            tv.setFrameSize(NSSize(width: tv.frame.width, height: needed))
+        }
+        if let fragment = tlm.textLayoutFragment(for: location),
+           tlm.offset(from: docStart, to: fragment.rangeInElement.location) == starts[index] {
+            let frame = fragment.layoutFragmentFrame
+            return frame.minY + fraction * frame.height + tv.textContainerOrigin.y
+        }
+        // 文末以换行结尾时的最后一个空行：取最后一段的底边
+        var last: NSTextLayoutFragment?
+        tlm.enumerateTextLayoutFragments(from: tlm.documentRange.endLocation, options: [.reverse]) {
+            last = $0
+            return false
+        }
+        return (last?.layoutFragmentFrame.maxY ?? 0) + tv.textContainerOrigin.y
     }
 }
 

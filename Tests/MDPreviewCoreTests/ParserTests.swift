@@ -116,3 +116,74 @@ struct InlineTests {
         #expect(hasHighlight)
     }
 }
+
+@Suite("CJK 软换行（D-012）")
+struct CJKSoftBreakTests {
+
+    /// 第一个段落的纯文本
+    private func firstParagraph(_ md: String) -> String? {
+        func find(_ blocks: [MarkdownBlock]) -> String? {
+            for block in blocks {
+                switch block {
+                case .paragraph(_, let attributed):
+                    return String(attributed.characters)
+                case .blockquote(_, let inner):
+                    if let s = find(inner) { return s }
+                case .unorderedList(_, let items), .orderedList(_, _, let items), .taskList(_, let items):
+                    for item in items { if let s = find(item.blocks) { return s } }
+                default:
+                    continue
+                }
+            }
+            return nil
+        }
+        return find(MarkdownASTParser.parse(markdown: md).blocks)
+    }
+
+    @Test("两边都是 CJK 时去掉软换行", arguments: [
+        ("行程。\n数据", "行程。数据"),
+        ("中文\n继续", "中文继续"),
+        ("日本語\nかな", "日本語かな"),
+        ("全角！\n（括号）", "全角！（括号）"),
+        ("他说：“好。”\n然后", "他说：“好。”然后"),
+        ("等等……\n再说", "等等……再说"),
+        ("破折号——\n后文", "破折号——后文"),
+    ])
+    func joinsCJK(_ input: String, _ expected: String) {
+        #expect(firstParagraph(input) == expected)
+    }
+
+    @Test("其余情况保留空格", arguments: [
+        ("中文\nEnglish", "中文 English"),
+        ("English\n中文", "English 中文"),
+        ("中文\n123", "中文 123"),
+        ("行程。\nEnglish", "行程。 English"),
+        ("said “hi”\nthen", "said “hi” then"),
+        ("한국어\n문장", "한국어 문장"),
+        ("中文\n한국어", "中文 한국어"),
+        ("plain\ntext", "plain text"),
+    ])
+    func keepsSpace(_ input: String, _ expected: String) {
+        #expect(firstParagraph(input) == expected)
+    }
+
+    @Test("嵌套行内节点按拼好的文字判断")
+    func nestedInlines() {
+        #expect(firstParagraph("**加粗**\n继续") == "加粗继续")
+        #expect(firstParagraph("中文\n*强调*") == "中文强调")
+        #expect(firstParagraph("[链接\n文字](https://example.com)") == "链接文字")
+        #expect(firstParagraph("中文\n`code`") == "中文 code")
+    }
+
+    @Test("列表项、引用里同样生效")
+    func listAndQuote() {
+        #expect(firstParagraph("- 列表\n  继续") == "列表继续")
+        #expect(firstParagraph("> 引用\n> 继续") == "引用继续")
+    }
+
+    @Test("硬换行不受影响")
+    func hardBreak() {
+        #expect(firstParagraph("中文  \n继续") == "中文\n继续")
+        #expect(firstParagraph("中文\\\n继续") == "中文\n继续")
+    }
+}

@@ -1,14 +1,30 @@
 import Foundation
 import Markdown
 
+/// 顶层块在源码里占的行（0 基，闭区间）
+public struct SourceLineRange: Sendable, Hashable {
+    public var start: Int
+    public var end: Int
+
+    public init(start: Int, end: Int) {
+        self.start = start
+        self.end = end
+    }
+}
+
 /// 解析结果模型
 public struct ParsedDocument: Sendable {
     public let blocks: [MarkdownBlock]
+    /// 与 `blocks` 一一对应的源码行范围（分屏同步滚动用）。
+    /// 不放进 `MarkdownBlock`：块按内容比较，行号一变所有下方的块都会被当成改过
+    public let blockLines: [SourceLineRange]
     public let tocItems: [TOCItem]
     public let stats: DocumentStats
 
-    public init(blocks: [MarkdownBlock] = [], tocItems: [TOCItem] = [], stats: DocumentStats = DocumentStats()) {
+    public init(blocks: [MarkdownBlock] = [], blockLines: [SourceLineRange] = [],
+                tocItems: [TOCItem] = [], stats: DocumentStats = DocumentStats()) {
         self.blocks = blocks
+        self.blockLines = blockLines
         self.tocItems = tocItems
         self.stats = stats
     }
@@ -32,6 +48,8 @@ public struct MarkdownASTParser: Sendable {
     /// 单调递增的稳定 id 生成器（同一文档按遍历序产出一致的 id 序列）
     private final class IDGen {
         private var n = 0
+        /// 每段 `<details>` 摘要文字出现的次数（生成折叠状态的 key）
+        var detailsCounts: [String: Int] = [:]
         func next(_ prefix: String = "b") -> String {
             defer { n += 1 }
             return "\(prefix)\(n)"
@@ -56,22 +74,99 @@ public struct MarkdownASTParser: Sendable {
         let document = Document(parsing: markdown, options: [.parseBlockDirectives, .parseSymbolLinks])
         let idGen = IDGen()
         var blocks: [MarkdownBlock] = []
+        var blockLines: [SourceLineRange] = []
         var rawTOC: [TOCItem] = []
         var headingIndex = 0
 
-        for child in document.children {
-            if let block = parseBlock(child, idGen: idGen, headingCounter: &headingIndex, tocList: &rawTOC, collectTOC: true) {
-                blocks.append(block)
-            }
+        for parsed in parseChildren(Array(document.children), idGen: idGen, headingCounter: &headingIndex,
+                                    tocList: &rawTOC, collectTOC: true) {
+            blocks.append(parsed.block)
+            var range = lineRange(of: parsed.first, after: blockLines.last)
+            if let last = parsed.last { range.end = max(range.end, lineRange(of: last, after: nil).end) }
+            blockLines.append(range)
         }
 
         let result = ParsedDocument(
             blocks: blocks,
+            blockLines: blockLines,
             tocItems: buildHierarchy(from: rawTOC),
             stats: DocumentStats(text: markdown)
         )
         cache.setObject(ParsedDocumentBox(result), forKey: cacheKey)
         return result
+    }
+
+    /// 节点占的源码行（0 基）。swift-markdown 的结束位置在最后一个字符之后：
+    /// setext 标题、列表等以换行结尾的块，结束位置落在下一行第 1 列，那一行不算
+    static func lineRange(of markup: any Markup, after previous: SourceLineRange?) -> SourceLineRange {
+        guard let range = markup.range else {
+            let line = (previous?.end ?? -1) + 1
+            return SourceLineRange(start: line, end: line)
+        }
+        let start = range.lowerBound.line - 1
+        var end = range.upperBound.line - 1
+        if range.upperBound.column == 1 && end > start { end -= 1 }
+        return SourceLineRange(start: start, end: max(start, end))
+    }
+
+    // MARK: - 块列表（含 `<details>` 成组）
+
+    /// 一个解析出的块和它在源码里的首尾节点（`<details>` 跨好几个顶层节点）
+    private struct ParsedChild {
+        let block: MarkdownBlock
+        let first: any Markup
+        let last: (any Markup)?
+    }
+
+    /// 解析一组兄弟块。`<details>` 开头的 HTML 块会和后面直到对应 `</details>` 的块合成一个可折叠块（2.1.8）；
+    /// 找不到结束标签时不成组，按普通 HTML 块处理
+    private static func parseChildren(
+        _ children: [any Markup],
+        idGen: IDGen,
+        headingCounter: inout Int,
+        tocList: inout [TOCItem],
+        collectTOC: Bool
+    ) -> [ParsedChild] {
+        var out: [ParsedChild] = []
+        var i = 0
+        while i < children.count {
+            let child = children[i]
+            if let html = child as? Markdown.HTMLBlock, let opening = DetailsMarkup.opening(html.rawHTML) {
+                var end: Int?
+                var innerChildren: [any Markup] = []
+                if opening.closedInSameBlock {
+                    end = i
+                } else if let close = DetailsMarkup.closingIndex(in: children, after: i) {
+                    end = close
+                    innerChildren = Array(children[(i + 1)..<close])
+                }
+                if let end {
+                    let id = idGen.next()
+                    var inner: [MarkdownBlock] = []
+                    switch HTMLSubset.convertBlock(opening.remainder, codeBackground: AttributedStringBuilder.applyCodeBackground) {
+                    case .hidden: break
+                    case .paragraph(let a): inner.append(.paragraph(id: idGen.next(), attributed: a))
+                    case .unsupported: inner.append(.html(id: idGen.next(), raw: opening.remainder))
+                    }
+                    inner += parseChildren(innerChildren, idGen: idGen, headingCounter: &headingCounter,
+                                           tocList: &tocList, collectTOC: false).map(\.block)
+                    let summary = opening.summary ?? AttributedString(L.detailsDefaultSummary)
+                    let title = summary.plainTextReplacingImages
+                    let n = idGen.detailsCounts[title, default: 0]
+                    idGen.detailsCounts[title] = n + 1
+                    out.append(ParsedChild(block: .details(id: id, key: "\(title)#\(n)", summary: summary,
+                                                           isOpen: opening.isOpen, blocks: inner),
+                                           first: child, last: children[end]))
+                    i = end + 1
+                    continue
+                }
+            }
+            if let block = parseBlock(child, idGen: idGen, headingCounter: &headingCounter, tocList: &tocList, collectTOC: collectTOC) {
+                out.append(ParsedChild(block: block, first: child, last: nil))
+            }
+            i += 1
+        }
+        return out
     }
 
     // MARK: - Block
@@ -88,8 +183,8 @@ public struct MarkdownASTParser: Sendable {
             headingCounter += 1
             let anchorId = "heading-\(headingCounter)"
             let attributed = AttributedStringBuilder.build(from: heading)
-            // 用渲染后的文字做标题（plainText 会保留行内代码的反引号、==高亮== 标记）
-            let titleText = String(attributed.characters).trimmingCharacters(in: .whitespacesAndNewlines)
+            // 用渲染后的文字做标题（plainText 会保留行内代码的反引号、==高亮== 标记）；图片换成 alt 文字
+            let titleText = attributed.plainTextReplacingImages.trimmingCharacters(in: .whitespacesAndNewlines)
             if collectTOC {
                 tocList.append(TOCItem(id: anchorId, level: heading.level, title: titleText))
             }
@@ -111,11 +206,8 @@ public struct MarkdownASTParser: Sendable {
         case let blockQuote as Markdown.BlockQuote:
             let id = idGen.next()
             var inner: [MarkdownBlock] = []
-            for child in blockQuote.children {
-                if let b = parseBlock(child, idGen: idGen, headingCounter: &headingCounter, tocList: &tocList, collectTOC: false) {
-                    inner.append(b)
-                }
-            }
+            inner = parseChildren(Array(blockQuote.children), idGen: idGen, headingCounter: &headingCounter,
+                                  tocList: &tocList, collectTOC: false).map(\.block)
             return .blockquote(id: id, blocks: inner)
 
         case let table as Markdown.Table:
@@ -156,7 +248,15 @@ public struct MarkdownASTParser: Sendable {
             return .thematicBreak(id: idGen.next())
 
         case let htmlBlock as Markdown.HTMLBlock:
-            return .html(id: idGen.next(), raw: htmlBlock.rawHTML)
+            // HTML 子集（2.1.8，D-013）：只有注释 → 不显示；全在子集里 → 段落；否则原样显示
+            switch HTMLSubset.convertBlock(htmlBlock.rawHTML, codeBackground: AttributedStringBuilder.applyCodeBackground) {
+            case .hidden:
+                return nil
+            case .paragraph(let attributed):
+                return .paragraph(id: idGen.next(), attributed: attributed)
+            case .unsupported:
+                return .html(id: idGen.next(), raw: htmlBlock.rawHTML)
+            }
 
         default:
             return nil
@@ -173,12 +273,8 @@ public struct MarkdownASTParser: Sendable {
         let checkbox: Bool? = listItem.checkbox.map { $0 == .checked }
         let sourceLine = listItem.range.map { $0.lowerBound.line - 1 } // 转 0 基
 
-        var blocks: [MarkdownBlock] = []
-        for child in listItem.children {
-            if let b = parseBlock(child, idGen: idGen, headingCounter: &headingCounter, tocList: &tocList, collectTOC: false) {
-                blocks.append(b)
-            }
-        }
+        let blocks = parseChildren(Array(listItem.children), idGen: idGen, headingCounter: &headingCounter,
+                                   tocList: &tocList, collectTOC: false).map(\.block)
         return MarkdownListItem(id: id, checkbox: checkbox, sourceLine: sourceLine, blocks: blocks)
     }
 

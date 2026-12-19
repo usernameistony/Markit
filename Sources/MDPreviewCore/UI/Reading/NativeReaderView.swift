@@ -9,11 +9,15 @@ public struct NativeReaderView: View {
     @Binding public var activeHeadingId: String?
     public var baseURL: URL?
     public var onToggleTask: @Sendable (Int, Bool) -> Void
+    /// 分屏时的同步滚动（2.1.5）；单栏时为 nil
+    var scrollSync: ScrollSyncController?
 
     @AppStorage(PrefKey.fontSize) private var fontSize = Double(ReaderStyle.default.fontSize)
     @AppStorage(PrefKey.lineHeight) private var lineHeight = Double(ReaderStyle.default.lineHeight)
     @AppStorage(PrefKey.contentWidth) private var contentWidth = Double(ReaderStyle.default.contentWidth)
     @AppStorage(PrefKey.fontFamily) private var fontFamily = ReaderStyle.default.fontFamily.rawValue
+    /// 正在看大图的图片（2.1.10）
+    @State private var zoomed: ZoomedImage?
 
     public init(
         parsedDoc: ParsedDocument,
@@ -37,16 +41,36 @@ public struct NativeReaderView: View {
     public var body: some View {
         ReaderTextRepresentable(
             blocks: parsedDoc.blocks,
+            blockLines: parsedDoc.blockLines,
+            scrollSync: scrollSync,
             style: style,
             baseURL: baseURL,
             targetScrollId: $targetScrollId,
             activeHeadingId: $activeHeadingId,
-            onToggleTask: onToggleTask
+            onToggleTask: onToggleTask,
+            onShowImage: { [$zoomed] image, alt in
+                Self.animate { $zoomed.wrappedValue = ZoomedImage(image: image, alt: alt) }
+            }
         )
         .overlay {
             if parsedDoc.blocks.isEmpty { emptyState }
         }
+        .overlay {
+            if let zoomed {
+                ImageLightbox(zoomed: zoomed) { Self.animate { self.zoomed = nil } }
+                    .transition(.opacity)
+            }
+        }
         .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    /// 「减少动态效果」时不做淡入淡出
+    private static func animate(_ change: () -> Void) {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            change()
+        } else {
+            withAnimation(.easeOut(duration: 0.15), change)
+        }
     }
 
     private var emptyState: some View {
@@ -65,11 +89,15 @@ public struct NativeReaderView: View {
 
 struct ReaderTextRepresentable: NSViewRepresentable {
     let blocks: [MarkdownBlock]
+    var blockLines: [SourceLineRange] = []
+    var scrollSync: ScrollSyncController? = nil
     let style: ReaderStyle
     let baseURL: URL?
     @Binding var targetScrollId: String?
     @Binding var activeHeadingId: String?
     let onToggleTask: @Sendable (Int, Bool) -> Void
+    /// 点了图片：看大图（2.1.10）
+    var onShowImage: ((NSImage, String) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -89,6 +117,9 @@ struct ReaderTextRepresentable: NSViewRepresentable {
         c.scrollView = scrollView
         textView.delegate = c
         textView.onToggleTask = { line, checked in c.parent?.onToggleTask(line, checked) }
+        textView.onPlainClick = { [weak c] point in c?.plainClick(at: point) }
+        textView.onToggleDetails = { [weak c] key in c?.toggleDetails(key) }
+        textView.onShowImage = { [weak c] image, alt in c?.parent?.onShowImage?(image, alt) }
 
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(c, selector: #selector(Coordinator.boundsChanged(_:)),
@@ -105,7 +136,11 @@ struct ReaderTextRepresentable: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         let c = context.coordinator
         c.parent = self
-        c.renderIfNeeded(blocks: blocks, style: style, baseURL: baseURL)
+        if let scrollSync, scrollSync.reader !== c { scrollSync.reader = c }
+        let linesChanged = c.blockLines != blockLines
+        c.blockLines = blockLines
+        let rendered = c.renderIfNeeded(blocks: blocks, style: style, baseURL: baseURL)
+        if rendered || linesChanged { scrollSync?.readerDidUpdate() }
 
         if let target = targetScrollId {
             c.scroll(toHeading: target, animated: true)
@@ -130,12 +165,27 @@ struct ReaderTextRepresentable: NSViewRepresentable {
         private var lastBaseURL: URL?
         private var headings: [(id: String, location: Int)] { textView?.pieces.headings ?? [] }
         private var lastReportedHeading: String?
+        /// 与 `textView.pieces.blocks` 对应的源码行范围
+        var blockLines: [SourceLineRange] = []
+        /// 用户点过的 `<details>`：这些 key 的展开状态与源码相反（2.1.8）
+        private(set) var flippedDetails: Set<String> = []
+        private var lastBlocks: [MarkdownBlock] = []
 
-        func renderIfNeeded(blocks: [MarkdownBlock], style: ReaderStyle, baseURL: URL?, force: Bool = false) {
-            guard let textView, let storage = textView.textStorage else { return }
+        func toggleDetails(_ key: String) {
+            flippedDetails.formSymmetricDifference([key])
+            guard let style = lastStyle else { return }
+            renderIfNeeded(blocks: lastBlocks, style: style, baseURL: lastBaseURL)
+        }
+
+        /// 返回这次是否真的更新了文本
+        @discardableResult
+        func renderIfNeeded(blocks: [MarkdownBlock], style: ReaderStyle, baseURL: URL?, force: Bool = false) -> Bool {
+            guard let textView, let storage = textView.textStorage else { return false }
+            lastBlocks = blocks
+            let blocks = flippedDetails.isEmpty ? blocks : blocks.map { $0.applyingDetailsToggles(flippedDetails) }
             let styleChanged = lastStyle != style
             let rerenderAll = force || styleChanged || lastBaseURL != baseURL
-            if !rerenderAll, textView.pieces.blocks == blocks { return }
+            if !rerenderAll, textView.pieces.blocks == blocks { return false }
             lastStyle = style
             lastBaseURL = baseURL
 
@@ -143,7 +193,8 @@ struct ReaderTextRepresentable: NSViewRepresentable {
             let origin = scrollView?.contentView.bounds.origin ?? .zero
             let selection = textView.selectedRanges
             textView.contentWidth = style.contentWidth
-            let renderer = ReaderRenderer(style: style, baseURL: baseURL, imageProvider: RemoteImageCache.shared)
+            var renderer = ReaderRenderer(style: style, baseURL: baseURL, imageProvider: RemoteImageCache.shared)
+            renderer.interactiveImages = true
             textView.pieces.update(to: blocks, renderer: renderer, storage: storage, force: rerenderAll)
             if styleChanged { textView.updateInsets() }
             let length = textView.string.utf16.count
@@ -162,6 +213,7 @@ struct ReaderTextRepresentable: NSViewRepresentable {
                 scrollView.reflectScrolledClipView(scrollView.contentView)
             }
             reportActiveHeading()
+            return true
         }
 
         // MARK: TOC 跳转
@@ -177,9 +229,12 @@ struct ReaderTextRepresentable: NSViewRepresentable {
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.25
                     clip.animator().setBoundsOrigin(target)
+                } completionHandler: { [weak self] in
+                    MainActor.assumeIsolated { self?.parent?.scrollSync?.readerDidJump() }
                 }
             } else {
                 clip.scroll(to: target)
+                parent?.scrollSync?.readerDidJump()
             }
             scrollView.reflectScrolledClipView(clip)
         }
@@ -188,6 +243,41 @@ struct ReaderTextRepresentable: NSViewRepresentable {
 
         @objc func boundsChanged(_ note: Notification) {
             reportActiveHeading()
+            parent?.scrollSync?.paneDidScroll(.reader)
+        }
+
+        // MARK: 同步滚动（2.1.5）
+
+        /// 点了正文（没有选中文字、不是链接）：让编辑区跳到对应行
+        func plainClick(at point: NSPoint) {
+            guard let scrollSync = parent?.scrollSync, let scrollView,
+                  let line = syncLine(atY: point.y) else { return }
+            scrollSync.readerClicked(line: line, offset: point.y - scrollView.syncTop)
+        }
+
+        /// 字符所在行的顶端；超出文本时取文末
+        private func syncY(forCharacter location: Int) -> CGFloat? {
+            guard let textView, let storage = textView.textStorage else { return nil }
+            if location >= storage.length {
+                guard let lm = textView.layoutManager, let tc = textView.textContainer else { return nil }
+                lm.ensureLayout(for: tc)
+                return lm.usedRect(for: tc).maxY + textView.textContainerOrigin.y
+            }
+            return textView.rect(forCharacterAt: location)?.minY
+        }
+
+        /// 第 i 块在阅读区的顶端和底端（底端 = 下一块的顶端）
+        private func syncBounds(ofBlock index: Int) -> (top: CGFloat, bottom: CGFloat)? {
+            guard let starts = textView?.pieces.blockStarts, index + 1 < starts.count,
+                  let top = syncY(forCharacter: starts[index]) else { return nil }
+            if starts[index + 1] == starts[index] { return (top, top) }
+            guard let bottom = syncY(forCharacter: starts[index + 1]) else { return nil }
+            return (top, max(top, bottom))
+        }
+
+        private var syncReady: Bool {
+            guard let textView else { return false }
+            return !blockLines.isEmpty && blockLines.count == textView.pieces.blocks.count
         }
 
         private func reportActiveHeading() {
@@ -210,7 +300,8 @@ struct ReaderTextRepresentable: NSViewRepresentable {
         @objc func reloadImages(_ note: Notification) {
             guard let textView, let storage = textView.textStorage, let style = lastStyle else { return }
             let origin = scrollView?.contentView.bounds.origin ?? .zero
-            let renderer = ReaderRenderer(style: style, baseURL: lastBaseURL, imageProvider: RemoteImageCache.shared)
+            var renderer = ReaderRenderer(style: style, baseURL: lastBaseURL, imageProvider: RemoteImageCache.shared)
+            renderer.interactiveImages = true
             guard textView.pieces.rerender(where: \.containsImage, renderer: renderer, storage: storage) > 0 else { return }
             if let scrollView {
                 scrollView.contentView.scroll(to: origin)
@@ -285,10 +376,55 @@ struct ReaderTextRepresentable: NSViewRepresentable {
     }
 }
 
+extension ReaderTextRepresentable.Coordinator: ScrollSyncPane {
+    var syncScrollView: NSScrollView? { scrollView }
+
+    var isComposing: Bool { false }
+
+    func syncLine(atY y: CGFloat) -> Double? {
+        guard syncReady, let textView else { return nil }
+        let starts = textView.pieces.blockStarts
+        let index = textView.characterIndexForInsertion(at: NSPoint(x: textView.textContainerOrigin.x + 1, y: y))
+        // 先按字符位置取块，再按块的上下边界校正：落在块底部留白里的点，
+        // 最近的字符可能已经是下一块的；正好在边界上的点算下一块
+        var block = min(ScrollSyncMath.lineIndex(forOffset: index, lineStarts: Array(starts.dropLast())),
+                        blockLines.count - 1)
+        guard var bounds = syncBounds(ofBlock: block) else { return nil }
+        while block > 0, y < bounds.top, let previous = syncBounds(ofBlock: block - 1) {
+            block -= 1
+            bounds = previous
+        }
+        while block + 1 < blockLines.count, y >= bounds.bottom, let next = syncBounds(ofBlock: block + 1) {
+            block += 1
+            bounds = next
+        }
+        let height = bounds.bottom - bounds.top
+        let fraction = height > 0 ? Double(min(max((y - bounds.top) / height, 0), 1)) : 0
+        return ScrollSyncMath.line(inBlock: block, fraction: fraction, ranges: blockLines)
+    }
+
+    func syncY(forLine line: Double) -> CGFloat? {
+        guard syncReady, let spot = ScrollSyncMath.spot(forLine: line, in: blockLines) else { return nil }
+        switch spot {
+        case .inBlock(let index, let fraction):
+            guard let bounds = syncBounds(ofBlock: index) else { return nil }
+            return bounds.top + CGFloat(fraction) * (bounds.bottom - bounds.top)
+        case .after(let index):
+            return syncBounds(ofBlock: index)?.bottom
+        }
+    }
+}
+
 // MARK: - 只读文本视图
 
 final class ReaderTextView: NSTextView {
     var onToggleTask: ((Int, Bool) -> Void)?
+    /// 单击正文（没有拖出选区、没点在链接上）之后调用，参数是视图坐标里的点
+    var onPlainClick: ((NSPoint) -> Void)?
+    /// 点了 `<details>` 的摘要行
+    var onToggleDetails: ((String) -> Void)?
+    /// 点了图片（不在链接里）：参数是原图和 alt 文字
+    var onShowImage: ((NSImage, String) -> Void)?
     /// 阅读区按块增量更新的记录；打印、Quick Look 直接整段设置文本，不用它
     let pieces = ReaderPieces()
     /// 版心宽度；视图更宽时左右留白居中
@@ -376,7 +512,48 @@ final class ReaderTextView: NSTextView {
             onToggleTask?(line, !checked)
             return
         }
-        super.mouseDown(with: event)
+        if let key = detailsKey(at: point) {
+            onToggleDetails?(key)
+            return
+        }
+        if let onShowImage, event.clickCount == 1, let (image, alt) = zoomableImage(at: point) {
+            onShowImage(image, alt)
+            return
+        }
+        super.mouseDown(with: event)  // 文本视图在这里跟踪拖动，松开鼠标才返回
+        guard let onPlainClick, event.clickCount == 1, selectedRange().length == 0,
+              let storage = textStorage else { return }
+        let index = characterIndexForInsertion(at: point)
+        if index < storage.length, storage.attribute(.link, at: index, effectiveRange: nil) != nil { return }
+        onPlainClick(point)
+    }
+
+    /// 点在图片上（不在链接里）时返回原图和 alt 文字
+    func zoomableImage(at point: NSPoint) -> (NSImage, String)? {
+        guard let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return nil }
+        let local = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = layoutManager.glyphIndex(for: local, in: textContainer)
+        let charIndex = layoutManager.characterIndexForGlyph(at: glyph)
+        guard charIndex < storage.length,
+              let attachment = storage.attribute(.attachment, at: charIndex, effectiveRange: nil) as? FittingImageAttachment,
+              let image = attachment.image,
+              storage.attribute(.link, at: charIndex, effectiveRange: nil) == nil else { return nil }
+        let rect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
+        guard rect.contains(local) else { return nil }
+        return (image, storage.attribute(.toolTip, at: charIndex, effectiveRange: nil) as? String ?? "")
+    }
+
+    /// 点在 `<details>` 摘要行的文字上时返回它的 key
+    func detailsKey(at point: NSPoint) -> String? {
+        guard let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return nil }
+        let local = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = layoutManager.glyphIndex(for: local, in: textContainer)
+        let charIndex = layoutManager.characterIndexForGlyph(at: glyph)
+        guard charIndex < storage.length,
+              let key = storage.attribute(.mdDetailsKey, at: charIndex, effectiveRange: nil) as? String else { return nil }
+        var lineRange = NSRange()
+        let line = layoutManager.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: &lineRange)
+        return line.contains(local) ? key : nil
     }
 
     func taskCheckbox(at point: NSPoint) -> (Int, Bool)? {

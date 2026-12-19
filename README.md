@@ -88,8 +88,14 @@ Renamed from MDPreview to Markit. Released on the Mac App Store; there is no DMG
 The app runs in the sandbox: before it shows local images or opens linked files, it asks you to
 allow access to the document's folder.
 
+**v2.1 (in development, branch `v2.1`, not released yet)**
+Scroll sync between the editor and the reading view in split view (can be turned off in Settings);
+no stray spaces where a line break falls between Chinese or Japanese characters; images inside
+paragraphs; a subset of HTML (`<br>`, `<kbd>`, `<sub>` / `<sup>`, `<a>`, `<img>`, `<p align>`,
+collapsible `<details>`); click an image to view it larger; no rule under H1 / H2 headings.
+
 **Later**
-Inline images, math, HTML blocks, more accurate code highlighting, more languages.
+Math, more accurate code highlighting, more languages.
 
 > Design notes and known gaps are in [SPEC.md](SPEC.md) (Chinese).
 

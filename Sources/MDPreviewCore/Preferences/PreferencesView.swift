@@ -9,6 +9,7 @@ public struct PreferencesView: View {
     @AppStorage(PrefKey.theme) private var theme = AppTheme.system.rawValue
     @AppStorage(PrefKey.editorHighlighting) private var editorHighlighting = false
     @AppStorage(PrefKey.editorLineNumbers) private var editorLineNumbers = true
+    @AppStorage(PrefKey.syncScroll) private var syncScroll = true
     @AppStorage(PrefKey.imageNoticeSuppressed) private var imageNoticeSuppressed = false
     @ObservedObject private var folderAccess = FolderAccess.shared
 
@@ -65,6 +66,7 @@ public struct PreferencesView: View {
 
             Section(L.prefsEditor) {
                 Toggle(L.prefsLineNumbers, isOn: $editorLineNumbers)
+                Toggle(L.prefsSyncScroll, isOn: $syncScroll)
                 Toggle(L.prefsImageNotice, isOn: Binding(get: { !imageNoticeSuppressed },
                                                          set: { imageNoticeSuppressed = !$0 }))
                 Toggle(L.prefsSourceHighlighting, isOn: $editorHighlighting)
@@ -122,6 +124,7 @@ public struct PreferencesView: View {
         theme = AppTheme.system.rawValue
         editorHighlighting = false
         editorLineNumbers = true
+        syncScroll = true
         imageNoticeSuppressed = false
     }
 }

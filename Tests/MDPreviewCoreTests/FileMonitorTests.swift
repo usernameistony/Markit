@@ -80,6 +80,9 @@ struct FileMonitorTests {
             var events: [FileMonitor.Event] = []
             var waiter: CheckedContinuation<Void, Never>?
             var target = 0
+            /// 第几次等待。超时只放行自己那一次：上一步的超时晚到时不能把下一步提前放行
+            /// （主线程被别的测试占住时，三步加起来会超过 3 秒）
+            var step = 0
         }
         let box = Box()
         let monitor = FileMonitor(url: url, forcePolling: forcePolling) { ev in
@@ -93,11 +96,13 @@ struct FileMonitorTests {
 
         func wait(for count: Int, _ action: @escaping @Sendable () -> Void) async {
             await withCheckedContinuation { cont in
+                box.step += 1
+                let step = box.step
                 box.target = count
                 box.waiter = cont
                 DispatchQueue.global().asyncAfter(deadline: .now() + 0.3, execute: action)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-                    if let w = box.waiter { box.waiter = nil; w.resume() }
+                    if box.step == step, let w = box.waiter { box.waiter = nil; w.resume() }
                 }
             }
         }

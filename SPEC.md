@@ -5,6 +5,8 @@
 > 解析成 AST，再排成一个 `NSAttributedString` 放进只读 `NSTextView`（TextKit 1）；编辑器用 TextKit 2 (`NSTextView`)。
 >
 > 当前版本 **v2.0.0** · 运行需 **macOS 14+** · 构建需 **Xcode 16+** · MIT
+>
+> 分支 `v2.1` 上已实现、还没发布的：分屏同步滚动、CJK 软换行、行内图片、HTML 子集（含 `<details>`）、点图片看大图、标题下不画分隔线。本文按 `v2.1` 分支的代码写。
 
 本文件描述**当前实际实现**与**之后的候选计划**。已知未落地的能力集中在
 [§8 已知限制](#8-已知限制known-gaps) 和 [路线图](PROJECT_PLAN.md)，不要把路线图当成现状。
@@ -31,7 +33,7 @@
 | :-- | :-- | :-- |
 | 语言 | **Swift 6**（`SWIFT_VERSION = 6.0`，严格并发） | 模型层普遍 `Sendable` |
 | App / 窗口 | **SwiftUI `DocumentGroup` + `NavigationSplitView`** | 菜单命令经 `FocusedValue` 桥接到当前窗口 |
-| 阅读态渲染 | **只读 `NSTextView`（TextKit 1）** + `ReaderRenderer` 排出的整篇 `NSAttributedString` | 代码块 / 引用 / 标题线用 `NSTextBlock`，表格用 `NSTextTable`（两者只有 TextKit 1 支持） |
+| 阅读态渲染 | **只读 `NSTextView`（TextKit 1）** + `ReaderRenderer` 排出的整篇 `NSAttributedString` | 代码块 / 引用 / 分割线用 `NSTextBlock`，表格用 `NSTextTable`（两者只有 TextKit 1 支持） |
 | 编辑态 | **TextKit 2**：`NSTextView.scrollableTextView()`（`NSTextLayoutManager`） | 纯文本、等宽、关闭智能标点 / 拼写 |
 | Markdown 解析 | **`apple/swift-markdown`**（cmark-gfm） | 用 `revision` 精确锁定 commit，不发 semver |
 | 代码高亮 | 自研 `NativeSyntaxHighlighter`（逐行 + 正则分词） | 7 种语言 + 通用兜底 |
@@ -122,12 +124,17 @@ md-reader/
 - 每个段落一个段落样式。块间距用 `paragraphSpacing`；带 `NSTextBlock` 的块用 block 的 margin。
 - 代码块：满宽 `NSTextBlock`，底色 + 细边框 + 12pt 内边距，等宽字体。
 - 引用：满宽 `NSTextBlock`，左边框 3pt 强调色，文字次要色；内部块递归渲染，`textBlocks` 由外到内叠加。
-- H1 / H2：带下边框的 `NSTextBlock`。分割线：只有下边框的空 block。
+- 软换行：前后两个字符都是 CJK 时去掉，否则是一个空格（D-012，`AttributedStringBuilder` 的 `CJKSoftBreak`，加粗、链接等嵌套节点也适用）。
+- 标题不画下边框（D-015），H1 / H2 下方留 0.6 倍正文字号的间距。分割线（源码里的 `---`）：只有下边框的空 block。
 - 表格：`NSTextTable`，每个单元格一个 `NSTextTableBlock` 段落；表头底色 + 隔行底色，列对齐来自 Markdown。
 - 列表：标记（`•` / 序号 / 复选框）+ 制表符，`headIndent` 让折行对齐正文；嵌套时缩进累加。
 - 任务复选框：SF Symbol 附件，带 `.mdTaskOrdinal`（块内第几个复选框）/ `.mdTaskChecked` 自定义属性；点击时由 `ReaderPieces` 按当前块查出源行号。
-- 图片：`FittingImageAttachment`，超过行宽时等比缩小；本地图片同步读，远程图片走 `RemoteImageCache`，
+- 图片：`FittingImageAttachment`，超过行宽时等比缩小。只有一张图的段落按块渲染（下方带 alt 说明）；
+  段落里的图片（解析结果里是带 `MDInlineImageKey` 属性的 U+FFFC）就地换成附件，底边贴文字基线，alt 作为无障碍描述（D-014）；本地图片同步读，远程图片走 `RemoteImageCache`，
   加载完发通知让阅读区重排；失败显示占位文字。
+- 点图片看大图（D-016）：App 阅读区里图片带手形光标，点了在阅读区上盖 `ImageLightbox` 浮层（缩放、Esc 关闭）；链接里的图片走链接。
+- HTML（D-013，`HTMLSubset`）：注释隐藏，`<br>`、`<kbd>`、`<sub>` / `<sup>`、`<a href>`、`<img>`、`<p align>` 按子集转换；
+  `<details><summary>` 由解析器成组为可折叠块，摘要行带 `.mdDetailsKey`，阅读区点击展开 / 收起；子集外的标签原样显示。
 - 颜色都是动态色；带透明度的颜色包一层 provider（直接 `withAlphaComponent` 会按当时外观定死）。
   `NSTextBlock` 画边框时忽略透明度，所以边框用不透明灰。
 
@@ -152,6 +159,7 @@ md-reader/
 | 查找 | 阅读区与编辑器都是 `NSTextView`，`usesFindBar`；`⌘F` 走系统菜单 |
 | 偏好设置 | `@AppStorage`；阅读区读 `ReaderStyle`，编辑器读字号 / 着色 / 行号；主题由 `ThemeController` 设 `NSApp.appearance` |
 | 编辑器安全 | `updateNSView` 仅在外部变更且不在编辑、不在组字时回灌；回灌后钳制并恢复选区 |
+| 分屏同步滚动 | `ScrollSyncController`（分屏时才挂上）：按源码行对齐两边。行号来自 `ParsedDocument.blockLines`；编辑区一个 TextKit 2 排版段落是一个源码行，阅读区在块的上下边界之间按行比例插值。只有用户滚动（滚轮、触控板、拖滚动条）驱动另一边；打字时阅读区跟到光标行；单击阅读区正文把编辑区光标移到对应行；组字时不动编辑区。偏好 `split.syncScroll`，默认开 |
 | 编辑器着色 | `renderingAttributesValidator`（显示层，不进 undo）；偏好开关装上 / 卸下 |
 | 编辑器行号 | `LineNumberRulerView`：只读 `textLayoutManager`（碰 `layoutManager` 会退回 TextKit 1）；按源码行编号，光标行加深 |
 | 热重载 | 每个 `fileURL` 一个 `FileMonitor`；无本地改动静默重载，冲突时询问，文件被删显示横幅 |
@@ -194,7 +202,7 @@ md-reader/
 
 | # | 限制 | 影响 | 计划 |
 | :-- | :-- | :-- | :-- |
-| G8 | 行内图片仅占位符；单段落多图按普通段落处理；无数学公式；HTML 块按等宽灰字原样显示 | 富文档还原度不足 | v2.1（图片点击查看除外） |
+| G8 | 无数学公式；HTML 只支持一个子集（D-013），其余标签按等宽灰字原样显示（行内图片、HTML 子集 v2.1 已支持） | 富文档还原度不足 | 数学公式 2.2（D-011） |
 | G10 | 代码着色为启发式逐行正则，跨行字符串 / 复杂语法会错色；语言有限 | 观感瑕疵 | 暂不排期 |
 | G14 | 代码块不横向滚动，长行折行显示；`NSTextBlock` 没有圆角 | 与 v1.2 的 SwiftUI 版观感不同 | 接受 |
 | G16 | Quick Look 扩展在沙盒里没有网络权限，远程图片显示占位；相对路径图片能否读到取决于系统授予的访问范围 | 预览图片不全 | 接受 |

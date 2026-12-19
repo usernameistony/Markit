@@ -45,6 +45,42 @@ struct SnapshotTests {
         }
     }
 
+    @Test("渲染 CJK 软换行快照", .enabled(if: ProcessInfo.processInfo.environment["MDP_SNAPSHOT_DIR"] != nil))
+    func renderCJKSoftBreaks() throws {
+        let dir = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MDP_SNAPSHOT_DIR"]!)
+        let md = """
+        今天的行程。
+        数据整理好了，
+        他说：“明天再看。”
+        然后就走了……
+
+        中文和
+        English 之间保留空格，接数字
+        123 也保留。
+
+        한국어는
+        띄어쓰기를 유지합니다.
+
+        > 引用里的
+        > 软换行。
+
+        - 列表里的
+          软换行。
+        """
+        let parsed = MarkdownASTParser.parse(markdown: md)
+        let tv = ReaderTextView.make()
+        tv.appearance = NSAppearance(named: .aqua)
+        tv.frame = NSRect(x: 0, y: 0, width: 700, height: 100)
+        tv.textStorage?.setAttributedString(ReaderRenderer(style: Self.snapshotStyle, baseURL: nil).render(parsed.blocks).text)
+        tv.layoutManager!.ensureLayout(for: tv.textContainer!)
+        tv.setFrameSize(NSSize(width: 700, height: tv.layoutManager!.usedRect(for: tv.textContainer!).height + 60))
+        let rep = tv.bitmapImageRepForCachingDisplay(in: tv.bounds)!
+        NSAppearance(named: .aqua)!.performAsCurrentDrawingAppearance {
+            tv.cacheDisplay(in: tv.bounds, to: rep)
+        }
+        try rep.representation(using: .png, properties: [:])!.write(to: dir.appendingPathComponent("reader-cjk-softbreak.png"))
+    }
+
     @Test("渲染 Quick Look 缩略图快照", .enabled(if: ProcessInfo.processInfo.environment["MDP_SNAPSHOT_DIR"] != nil))
     func renderThumbnail() throws {
         let dir = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MDP_SNAPSHOT_DIR"]!)
