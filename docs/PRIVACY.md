@@ -46,4 +46,4 @@ If this policy changes, the new version will be posted at this address with a ne
 
 ## Contact
 
-Questions about this policy: open an issue at <https://github.com/usernameistony/MDPreview/issues>.
+Questions about this policy: open an issue at <https://github.com/usernameistony/Markit/issues>.

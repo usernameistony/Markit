@@ -91,7 +91,7 @@ allow access to the document's folder.
 **Later**
 Inline images, math, HTML blocks, more accurate code highlighting, more languages.
 
-> Design notes and known gaps are in [PROJECT_SPEC.md](PROJECT_SPEC.md) (Chinese).
+> Design notes and known gaps are in [SPEC.md](SPEC.md) (Chinese).
 
 ## Keyboard shortcuts
 
@@ -113,7 +113,7 @@ Install Markit from the [Mac App Store](https://apps.apple.com/app/id6821136481)
 
 > **Note:** from v2.0, Markit is distributed only through the App Store. GitHub Releases no longer
 > include a DMG. The older MDPreview DMGs (v1.5.0 and earlier) are still on
-> [Releases](https://github.com/usernameistony/MDPreview/releases), but they are not notarized and will not be updated.
+> [Releases](https://github.com/usernameistony/Markit/releases), but they are not notarized and will not be updated.
 > If you used MDPreview, delete `MDPreview.app` after installing Markit, so that Finder uses
 > Markit's Quick Look extensions.
 
@@ -126,8 +126,8 @@ in System Settings › General › Login Items & Extensions › Quick Look.
 You need full Xcode 16+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
 ```bash
-git clone https://github.com/usernameistony/MDPreview.git
-cd MDPreview
+git clone https://github.com/usernameistony/Markit.git
+cd Markit
 
 swift test                    # unit tests for the core library
 

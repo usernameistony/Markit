@@ -1,0 +1,167 @@
+# Markit · 项目计划（PROJECT_PLAN）
+
+2026-11-15 从 `SPEC.md`（原 `PROJECT_SPEC.md`）第 9 节原样移来。现状和设计见 [SPEC.md](SPEC.md)，决定和原因见 [DECISIONS.md](DECISIONS.md)。
+
+## 路线图（Roadmap）
+
+### v1.2 — ✅ 导出 PDF / 打印、外部修改热重载、字符串收敛（见 [Release v1.2.0](https://github.com/usernameistony/Markit/releases/tag/v1.2.0)）
+
+### v1.3 — ✅ 阅读区重写 + 国际化 + 偏好设置
+
+| 项 | 落地内容 |
+| :-- | :-- |
+| **1.3.1 阅读区** (G1) | `ReaderRenderer` 把整篇文档排成一个 `NSAttributedString`，放进只读 `ReaderTextView`。跨块选择、`⌘F`、查词、链接点击都由 `NSTextView` 提供。计划里的「岛屿块」混排没有做：代码块 / 表格 / 图片 / 复选框全部进同一段文本（`NSTextBlock` / `NSTextTable` / 附件），因此用 TextKit 1 而不是 TextKit 2。代码块的「复制」按钮去掉，改用选中 + `⌘C`。 |
+| **1.3.2 偏好设置** (G2、G3) | `Settings` 窗口：字体、字号、行距、版心宽度、主题、编辑器行号、源码着色；`⌘=` / `⌘-` / `⌘0`；「恢复默认设置」。编辑器行号用 TextKit 2 的 `NSRulerView`，当前行只在行号上加深，没有整行底色（那需要换掉 `scrollableTextView()`，v1.2 试过，会冲突）。 |
+| **1.3.3 本地化** (G6) | `Localizable.xcstrings`（61 条，英文计数带复数规则）；`Info.plist` 开发区域改 `en` 并声明 `en` / `zh-Hans`，系统菜单随之切换；文档类型名走 `InfoPlist.xcstrings`。自有的「视图」菜单并进系统「显示 / View」菜单（英文下原来会出现两个 View）。测试检查 catalog 完整、`Sources/` 无硬编码中日韩字符串。 |
+| **1.3.4 Locale 行为** | 数字格式沿用 `%lld`；没有做 RTL 审查。 |
+| **1.3.5 文档类型 / 菜单本地化** | 已做。样例文档按语言区分没有做（`SampleDocument.md` 只是仓库里的测试文档，App 首启不打开它）。 |
+| **1.3.6 Quick Look** (G7) | 两个沙盒扩展：空格预览（`QLPreviewingController`，可滚动、可选择）和缩略图（文档开头画成一页纸）。都复用 `ReaderRenderer`。 |
+| **1.3.7 无障碍** (G9) | 见 §6。 |
+| **1.3.8 发布物** | `README.md`（英文）+ `README.zh-Hans.md`。签名公证未做（没有 Developer ID）。 |
+
+### v1.4 — ✅ 编辑体验（随 [Release v1.5.0](https://github.com/usernameistony/Markit/releases/tag/v1.5.0) 发布，没有单独的 1.4.0）
+
+| 项 | 落地内容 |
+| :-- | :-- |
+| **1.4.1 快捷格式** ✅ | 「格式」菜单：`⌘B` 加粗、`⌘I` 斜体、`⇧⌘K` 行内代码、`⌘K` 链接。有选区时包裹、再按一次取消；无选区时插入一对标记。`***x***` 能正确区分加粗与斜体。命令经响应链发给当前编辑器，阅读区、查找栏不受影响。 |
+| **1.4.2 列表续写** ✅ | 回车续 `-` `*` `+` / `1.` `1)`（序号 +1）/ 任务项（新项未勾选）；光标在正文中间时后半段带到新项；空项上回车清掉标记。分割线、围栏代码块里不介入。 |
+| **1.4.3 Tab 缩进** ✅ | 光标在列表项上或选区跨多行时，`Tab` / `⇧Tab` 整行加减 4 个空格（对 `- ` 与 `1. ` 都是合法嵌套）；其他情况仍插入制表符。 |
+| **1.4.4 源码着色修正** ✅ (原 G11) | 原 G11 的「围栏只染 ``` 行」描述有误：实测围栏整块本来就会着色。真正的问题是 `**粗**` 被斜体规则匹配成斜体色，已修；行内代码里的标记不再着色；token 按位置排序，排版时只取落在该段的 token。160KB 文档整篇重扫约 19ms，所以没有做增量重扫，只把重扫延迟从 120ms 降到 60ms。 |
+| **1.4.5 粘贴 / 拖入图片** ✅ | 编辑器改用 `MarkdownTextView`（`NSTextView` 子类，仍由 `scrollableTextView()` 创建，保持 TextKit 2）接管粘贴与拖放。图片存到 `<文档目录>/assets/`，文件名「文档名-时间」，同名顺延不覆盖，插入 `![](assets/…)`。插入前弹说明窗，带「不再显示」（只在选「插入」时记住；偏好设置里可重新打开）。未保存的文档提示先保存。粘贴板同时有文字时（Excel、网页）仍按文字粘贴。 |
+
+实现上，快捷格式 / 续写 / 缩进的规则都在 `MarkdownEditing`（文本 + 选区 → 一次替换），编辑器用 `shouldChangeText` 应用，保证一次撤销；输入法组字时一律不介入。
+
+### v1.5 — ✅ 性能与热重载（见 [Release v1.5.0](https://github.com/usernameistony/Markit/releases/tag/v1.5.0)）
+
+| 项 | 落地内容 |
+| :-- | :-- |
+| **1.5.1 阅读区增量更新** ✅ (G15) | `ReaderRenderer.renderPiece` 按顶层块渲染；`ReaderPieces` 记住每块的片段，新块列表到来时从两端比对（`rendersSame`：不比 id 和列表项行号），只重渲染中间改动的块，只替换 text storage 里对应的一段。复选框改记「块内第几个」（`.mdTaskOrdinal`），点击时按当前块查行号，所以上方插一行不会让下面的块作废。远程图片加载完只重渲染含图片的块。行内代码、`==高亮==` 的底色改成共用对象（动态颜色按对象比较，每次新建会让所有块都被当成改过）。 |
+| **1.5.2 热重载** ✅ (G12) | 静默刷新和冲突框里的「使用磁盘版本」走 `NSDocument.revert`（与「复原到上次存储的版本」同一条路），不再标成「已编辑」；找不到 NSDocument 或 revert 失败时退回直接改文本。`FileMonitor` 在文件被删后监听所在目录，同名文件再出现时重新挂载并报 `.modified`。 |
+
+性能（`MDP_PERF=1 swift test --filter PerfProbe`，Debug 构建，160KB 文档，视口在文档中部，改一个字）：
+整篇重排约 0.8 秒，增量更新约 30 毫秒。解析仍是整篇（约 180 毫秒），在后台线程，不占主线程。
+
+### v2.0 — 改名 Markit，上架 Mac App Store（2026-10-16 上架，已合并进 main）
+
+2.0.0 是第一个 App Store 版本（原计划叫 1.6.0；改名后定为 2.0.0：比所有旧版本号高，标签也不和已有的 `v1.0.0` 冲突）。原计划同时在 GitHub 发布公证 DMG，2026-10-16 改为只发 App Store。
+
+改名：从 2.0 起 App 叫 **Markit**（「MDPreview」在 App Store 已被占用，而且 App 不只是预览）。商店名称 `Markit: Simple Markdown Editor`。
+改的是用户看得到的名字：`PRODUCT_NAME`（`Markit.app`）、显示名、两个扩展的显示名、界面文字、README、隐私政策、DMG / pkg 文件名。
+没改的：Bundle ID（`com.mdpreview.app`）、工程 / target / scheme 名、`MDPreviewCore` 模块名、本文档其余部分的叫法。GitHub 仓库名 2026-12-19 已改成 `Markit`（见 D-010）。
+
+| 项 | 状态 |
+| :-- | :-- |
+| **2.0.1 沙盒** ✅ | 主 App 开 App Sandbox：用户选择的文件读写、app-scope bookmark、网络客户端、打印（`Sources/App/MDPreview.entitlements`，在 `project.yml` 里声明）。 |
+| **2.0.2 文件夹授权** ✅ | 沙盒里只能访问打开的那个文件。`FolderAccess` 让用户在打开面板里选中文档所在文件夹（或其上级），存成 security-scoped bookmark，启动时恢复。用在三处：文档有本地图片时窗口顶部的提示条、点击指向本地文件的链接、粘贴图片写 `assets/`。设置里「文件夹访问」可查看、移除（只在沙盒版显示）。不在沙盒里时不做任何事。已在真实沙盒构建里验证：授权后图片显示、链接能打开、重启后授权仍在。 |
+| **2.0.3 监听回退** ✅ | 沙盒里打不开文档所在目录，`FileMonitor` 在文件被删后改为每秒检查一次。 |
+| **2.0.4 商店字段** ✅ | `Info.plist`：`LSApplicationCategoryType`（productivity）、`ITSAppUsesNonExemptEncryption = false`。 |
+| **2.0.5 隐私清单** ✅ | `Sources/PrivacyInfo.xcprivacy` 打进 App 和两个扩展：不跟踪、不收集数据；required-reason API：`UserDefaults`（CA92.1）、`stat` / `fstat`（3B52.1）。依赖库没有用到这类 API。 |
+| **2.0.6 隐私政策** ✅ | `docs/PRIVACY.md` / `docs/PRIVACY.zh-Hans.md`，README 链接。 |
+| **2.0.7 开发者账号** ✅ | 账号已开通（2026-10-09），Team ID 写进 `project.yml`。Bundle ID 保持 `com.mdpreview.app`，App Store Connect 记录已建（Apple ID 6821136481）。Developer ID 等四张签名证书都已在钥匙串里。 |
+| **2.0.8 归档上传** ✅ | 已实跑，2.0.0（build 2）已上传。`archive_app_store.sh`：`xcodebuild archive` + `-exportArchive`（app-store-connect，自动签名），产物在 `/tmp`，导出 `.pkg`；`--upload` 直接上传。`package_app.sh`：有 Developer ID 证书时用它签名，存过 `notarytool` 凭据时自动公证并 staple；都没有时仍是 ad-hoc。版本号已改 2.0.0。 |
+| **2.0.9 商店资料** ✅ | 已做，2026-10-10 提审：截图（2880×1800，中英文）、中英文描述和关键词、隐私问卷选「不收集数据」、年龄分级、价格（免费）。2026-10-16 加上全部销售地区。 |
+| **2.0.10 发布** | 审核 2026-10-16 通过并上架；`v1.6-sandbox` 当天合并进 main（合并提交 32cc933）并推送，隐私政策提审前已先推到 main。**还没做**：`v2.0.0` tag 和 GitHub Release。 |
+
+`package_app.sh` 打的本地 DMG 也开沙盒，和 App Store 版用同一份构建，签 App 时带上 `MDPreview.entitlements`。
+
+还要确认：从 1.5（没开沙盒）升级到 2.0 后，偏好设置在 `~/Library/Preferences`，沙盒版读的是容器里的那份，字体、主题等设置可能回到默认值。要在真实升级场景里验证；如果确实丢失，用 `container-migration.plist` 迁移。
+
+### v2.1 — 分屏同步、更完整的渲染（规划中，未开始）
+
+2026-10-10 与用户讨论定下范围，2026-10-24 去掉保存一组。2.0.0 已上架，2.1 从 main 切新分支。
+2026-12-19 定走路径 A（D-011）：2.1.5 同步滚动、2.1.6 CJK 软换行、2.1.7 行内图片、2.1.8 HTML 块子集；2.1.9 数学公式拖久了放 2.2；预览窗口里直接编辑（实时渲染）不进 2.1。
+下面每一项都还没验证过，「做法」是思路，不是已经确认的实现。
+
+2.1.1–2.1.4（手动保存、定时保存、崩溃恢复、「未保存」提示）2026-10-24 取消，编号空着不复用。
+原因：iOS 上 `DocumentGroup` 没有关掉自动写盘的开关，手动保存要自己管草稿、后台被杀和离开文档的确认，代价大；
+两个平台都保持系统默认的就地自动保存，行为一致。需要回退时用系统的「复原到 → 浏览所有版本」。
+
+**分屏**
+
+| 项 | 内容 |
+| :-- | :-- |
+| **2.1.5 同步滚动** | 编辑区和阅读区现在是两个独立的滚动视图，没有联动；`MarkdownBlock` 里只有任务列表项带源码行号。做法：解析时给每个顶层块记起止行号（swift-markdown 的节点有 `range`）；两边各做「行号 ↔ y 坐标」换算，块内按比例插值；用户正在滚的一边驱动另一边，程序触发的滚动忽略，避免来回抖。偏好设置里加「同步滚动」开关，默认开。不用整篇百分比：图片、表格、代码块多的文档会错位。行号映射做好之后，「点阅读区跳到编辑区对应行」「打字时阅读区跟到正在改的块」都很便宜，顺手做。 |
+
+**阅读区渲染**（`ReaderRenderer` 同时给 Quick Look 预览和缩略图用，这三项都会影响到它们；Quick Look 扩展没有网络权限，G16）
+
+| 项 | 内容 |
+| :-- | :-- |
+| **2.1.6 CJK 软换行** | 中文段落里的软换行现在渲染成空格（「行程。 数据」）。CJK 字符之间的软换行应该直接去掉。小改动，先做。 |
+| **2.1.7 行内图片** (G8) | 现在只有独占一段的图片按块渲染；行内图片是占位符，一段里有多张图按普通段落处理。改成在段落文字里用 `NSTextAttachment` 放图，复用 `renderImage` 的加载、失败占位和 `RemoteImageCache`。要定的：宽度上限（版心宽度）、与文字基线的对齐、alt 文字。要保证 1.5.1 的增量更新仍然成立：远程图片加载完只重渲染含图片的块，行内图片所在的段落也要走这条路。 |
+| **2.1.8 HTML 块** (G8) | 现在原样显示成等宽灰字。先做有限子集，不引入 WebView，也不用 `NSAttributedString(html:)`（它走 WebKit，只能在主线程）。候选子集：`<!-- 注释 -->` 隐藏；`<br>`；`<img src width>`；`<a href>`；`<kbd>`、`<sub>`、`<sup>`；`<p align="center">` 居中；`<details><summary>` 折叠。其他标签仍按现在的方式原样显示。行内 HTML（swift-markdown 的 `InlineHTML`）一并处理。具体子集做之前再确认。 |
+| **2.1.9 数学公式** | `$…$` 行内、`$$…$$` 块级。swift-markdown 不解析公式，要在文本层识别：代码块和行内代码里不识别；行内 `$` 要求开头后不是空白、结尾前不是空白且后面不是数字，避免把「$5 和 $10」当公式。渲染不用 WebView，需要原生排版 LaTeX 的库，候选是 SwiftMath（CoreText，MIT）——**未验证**它的 macOS 支持、公式覆盖面和体积。静态链接会同时进 App 和两个扩展（G17），也要核对它的隐私清单要求。编辑区的源码着色是否给 `$` 着色，到时再定。 |
+
+2.1.5 是重点，iOS 版的开合衔接也要用它的行号映射（见下面「iOS / iPadOS 版」）。如果拖得太久，数学公式最先往后放（2.2）。
+
+测试：`ParserTests` 加公式、HTML、行内图片用例；`ReaderRendererTests` / `ReaderPiecesTests` 覆盖新块在增量更新里的 `rendersSame`；`SnapshotTests` 补快照；`PerfProbe` 复查 160KB 文档的增量更新耗时不退化；Quick Look 扩展手动看一遍。编辑区的任何改动都不能干扰输入法组字（v1.1 回归过）。
+
+### iOS / iPadOS 版（规划中，未开始）
+
+2026-10-24 与用户讨论定下方向。Mac 2.1 发布之后开始。下面都还没验证过，API 名字来自 Apple 的 Tech Talk 和开发者论坛汇总，写代码前要再对一遍 API 文档。
+
+**定下的事**
+
+- 原生 iOS 外壳 + 共用核心，不用 Mac Catalyst（Mac 版已经是原生 AppKit）。
+- 最低 iOS / iPadOS 26，可以直接用 Liquid Glass。iPhone Duo 专用 API 用 `#available(iOS 27.1, *)` 判断。
+- 自动实时保存（`DocumentGroup` 默认行为），和 Mac 一致。
+- 在现有 App Store 记录（6821136481）上加 iOS 平台，Bundle ID 相同，通用购买。免费。首发版本号和 Mac 当时的版本对齐。
+- 环境：Xcode 27.1 自带 iPhone Duo 模拟器，Device Hub 可以模拟开合、旋转、半折。
+
+**主要难点：阅读区**
+
+`ReaderRenderer` 用 `NSTextBlock` / `NSTextTable` 画代码块、引用、标题线、分割线和表格，这两个只有 macOS 有。
+iOS 上的思路：渲染器先产出平台无关的块描述（自定义属性标出「代码块 / 引用第 N 层 / 表格」），两个后端各自落地——
+Mac 继续用 `NSTextBlock`（TextKit 1）；iOS 用 TextKit 2 的 `UITextView`，自定义 `NSTextLayoutFragment` 画底色和边框，
+表格做成 attachment 视图（`NSTextAttachmentViewProvider`），表格里的文字不能和正文连着选。要先做原型。
+
+**代码现状**（核心约 5100 行）
+
+| 类别 | 内容 | 做法 |
+| :-- | :-- | :-- |
+| 平台无关 | 解析器、`MarkdownBlock`、`MarkdownEditing`、TOC、字数统计 | 直接用 |
+| 只用到颜色 / 字体 | `AttributedStringBuilder`、`NativeSyntaxHighlighter`、`MarkdownSourceHighlighter`、`ReaderPieces` | 加 `PlatformColor` / `PlatformFont` 类型别名。动态颜色仍要用共享的静态对象 |
+| AppKit 专用 | `ReaderRenderer`、阅读视图、编辑器、行号栏、`DocumentPrinter`、`FolderAccess`、`FileMonitor` | iOS 上另写 |
+
+**阶段**
+
+| 项 | 内容 |
+| :-- | :-- |
+| **i.0 前置** | Mac 2.1.5 的块行号映射；2.1.6 CJK 软换行 |
+| **i.1 核心拆分** | 平台无关部分抽成独立模块；渲染器拆成块描述 + 两个后端；CI 加 iOS 模拟器构建 |
+| **i.2 阅读区原型** | 在 iOS 上验证：代码块 / 引用的底色与边框、表格、跨块选择、复选框点击、160KB 文档的增量更新耗时 |
+| **i.3 iPhone** | `DocumentGroup` + 「文件」App；`UITextView`（TextKit 2）编辑器；键盘上方的 Markdown 符号栏；快捷格式 / 续写 / 缩进复用 `MarkdownEditing`，组字中（`markedTextRange` 不为空）一律不介入 |
+| **i.4 iPad** | 大纲侧边栏；外接键盘快捷键和 iPadOS 26 菜单栏（复用 `.commands`）；多窗口；指针 |
+| **i.5 iPhone Duo** | 见下表 |
+| **i.6 收尾** | iOS 的 Quick Look 预览和缩略图扩展；打印 / 导出 PDF / 分享；商店截图 |
+
+平台差异：热重载用 `NSFilePresenter`（iCloud 文件只能这样收到外部修改），不用目录监听；
+文件夹授权改用文件夹选择器拿 security-scoped bookmark；粘贴 / 拖入图片照旧存 `assets/`。
+
+**iPhone Duo**
+
+已知：外屏 5.4 英寸，size class 和普通 iPhone 一样；内屏 7.6 英寸，接近方形，水平、垂直都是 regular，不遵守 App 声明的方向。
+系统提供合页状态和角度（`onHingeChange` / `UIHingeInteraction`）、避开折痕的布局（`ArrangementView` / `UIArrangementViewController`、`ReservedRegion`），
+和别的 App 并排的 Split View。不支持台前调度。普通 App 不能单独在外屏上画东西。没有单一的「姿态」值，要从合页状态、角度、方向、size class 推断。
+布局用 size class，不用设备型号或方向判断。
+
+思路是「折叠状态即模式」：
+
+| 姿态 | 样子 |
+| :-- | :-- |
+| 合上（外屏） | 以阅读为主，和普通 iPhone 一样。点编辑进入全屏编辑器 |
+| 打开（内屏） | 默认左边编辑、右边预览，分界正好落在合页上，折痕不压文字 |
+| 开合过渡 | 合上时阅读区停在编辑时光标所在的块；打开时编辑器光标回到合上前在读的位置。用 2.1.5 的行号映射。焦点、选区、输入法组字在开合时不能丢，要专门测 |
+| 桌面姿态（下半平放） | 打字时软键盘在下半，编辑器在上半。只读时上半大字阅读，下半是大纲和自动滚动速度（讲稿、菜谱） |
+| 书本姿态（竖握半开） | 两页对开阅读。TextKit 2 一个布局管理器只有一个文本容器，分页难，列为实验项，先做原型 |
+| 和别的 App 并排 | 支持从 Safari 等拖入文字、链接、图片；图片存 `assets/` |
+
+不做：用合页角度做翻页动画之类的效果；外屏显示（系统不允许）。
+
+### 暂不排期
+
+- 核心库改动态框架（G17）；代码高亮改词法分析（G10）。
+- 手动保存、定时保存（原 2.1.1–2.1.4，2026-10-24 取消，原因见 v2.1）。
+- 图片点击查看（G8 的一部分）。
+- 编辑器当前行整行高亮（需要换掉 `scrollableTextView()`，v1.2 试过会冲突）；括号自动配对（易与输入法冲突）。
+- RTL 审查、更多语言（`ja` / `ko` / `de` / `fr`）。
+- Markdown 方言开关（脚注、定义列表、`[[wiki]]` 链接）。
