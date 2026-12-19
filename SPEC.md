@@ -31,7 +31,7 @@
 | :-- | :-- | :-- |
 | 语言 | **Swift 6**（`SWIFT_VERSION = 6.0`，严格并发） | 模型层普遍 `Sendable` |
 | App / 窗口 | **SwiftUI `DocumentGroup` + `NavigationSplitView`** | 菜单命令经 `FocusedValue` 桥接到当前窗口 |
-| 阅读态渲染 | **只读 `NSTextView`（TextKit 1）** + `ReaderRenderer` 排出的整篇 `NSAttributedString` | 代码块 / 引用 / 标题线用 `NSTextBlock`，表格用 `NSTextTable`（两者只有 TextKit 1 支持） |
+| 阅读态渲染 | **只读 `NSTextView`（TextKit 1）** + `ReaderRenderer` 排出的整篇 `NSAttributedString` | 代码块 / 引用 / 分割线用 `NSTextBlock`，表格用 `NSTextTable`（两者只有 TextKit 1 支持） |
 | 编辑态 | **TextKit 2**：`NSTextView.scrollableTextView()`（`NSTextLayoutManager`） | 纯文本、等宽、关闭智能标点 / 拼写 |
 | Markdown 解析 | **`apple/swift-markdown`**（cmark-gfm） | 用 `revision` 精确锁定 commit，不发 semver |
 | 代码高亮 | 自研 `NativeSyntaxHighlighter`（逐行 + 正则分词） | 7 种语言 + 通用兜底 |
@@ -122,7 +122,7 @@ md-reader/
 - 每个段落一个段落样式。块间距用 `paragraphSpacing`；带 `NSTextBlock` 的块用 block 的 margin。
 - 代码块：满宽 `NSTextBlock`，底色 + 细边框 + 12pt 内边距，等宽字体。
 - 引用：满宽 `NSTextBlock`，左边框 3pt 强调色，文字次要色；内部块递归渲染，`textBlocks` 由外到内叠加。
-- H1 / H2：带下边框的 `NSTextBlock`。分割线：只有下边框的空 block。
+- 标题不画下边框（D-015），H1 / H2 下方留 0.6 倍正文字号的间距。分割线（源码里的 `---`）：只有下边框的空 block。
 - 表格：`NSTextTable`，每个单元格一个 `NSTextTableBlock` 段落；表头底色 + 隔行底色，列对齐来自 Markdown。
 - 列表：标记（`•` / 序号 / 复选框）+ 制表符，`headIndent` 让折行对齐正文；嵌套时缩进累加。
 - 任务复选框：SF Symbol 附件，带 `.mdTaskOrdinal`（块内第几个复选框）/ `.mdTaskChecked` 自定义属性；点击时由 `ReaderPieces` 按当前块查出源行号。

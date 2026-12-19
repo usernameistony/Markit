@@ -91,6 +91,8 @@
 | **2.1.8 HTML 块** (G8) | 现在原样显示成等宽灰字。先做有限子集，不引入 WebView，也不用 `NSAttributedString(html:)`（它走 WebKit，只能在主线程）。候选子集：`<!-- 注释 -->` 隐藏；`<br>`；`<img src width>`；`<a href>`；`<kbd>`、`<sub>`、`<sup>`；`<p align="center">` 居中；`<details><summary>` 折叠。其他标签仍按现在的方式原样显示。行内 HTML（swift-markdown 的 `InlineHTML`）一并处理。具体子集做之前再确认。 |
 | **2.1.9 数学公式** | `$…$` 行内、`$$…$$` 块级。swift-markdown 不解析公式，要在文本层识别：代码块和行内代码里不识别；行内 `$` 要求开头后不是空白、结尾前不是空白且后面不是数字，避免把「$5 和 $10」当公式。渲染不用 WebView，需要原生排版 LaTeX 的库，候选是 SwiftMath（CoreText，MIT）——**未验证**它的 macOS 支持、公式覆盖面和体积。静态链接会同时进 App 和两个扩展（G17），也要核对它的隐私清单要求。编辑区的源码着色是否给 `$` 着色，到时再定。 |
 
+2026-12-19 另做：阅读区 H1 / H2 标题下方不再画分隔线（D-015，v2.1 分支）。
+
 2.1.5 是重点，iOS 版的开合衔接也要用它的行号映射（见下面「iOS / iPadOS 版」）。如果拖得太久，数学公式最先往后放（2.2）。
 
 测试：`ParserTests` 加公式、HTML、行内图片用例；`ReaderRendererTests` / `ReaderPiecesTests` 覆盖新块在增量更新里的 `rendersSame`；`SnapshotTests` 补快照；`PerfProbe` 复查 160KB 文档的增量更新耗时不退化；Quick Look 扩展手动看一遍。编辑区的任何改动都不能干扰输入法组字（v1.1 回归过）。
@@ -157,7 +159,7 @@
 
 **主要难点：阅读区**
 
-`ReaderRenderer` 用 `NSTextBlock` / `NSTextTable` 画代码块、引用、标题线、分割线和表格，这两个只有 macOS 有。
+`ReaderRenderer` 用 `NSTextBlock` / `NSTextTable` 画代码块、引用、分割线和表格，这两个只有 macOS 有。
 iOS 上的思路：渲染器先产出平台无关的块描述（自定义属性标出「代码块 / 引用第 N 层 / 表格」），两个后端各自落地——
 Mac 继续用 `NSTextBlock`（TextKit 1）；iOS 用 TextKit 2 的 `UITextView`，自定义 `NSTextLayoutFragment` 画底色和边框，
 表格做成 attachment 视图（`NSTextAttachmentViewProvider`），表格里的文字不能和正文连着选。要先做原型。

@@ -326,24 +326,10 @@ public struct ReaderRenderer {
         let content = inline(attributed, font: font, color: ctx.color)
         let before = state.out.length == 0 && state.atDocumentStart ? 0 : (bodySize * (level <= 2 ? 1.3 : 0.9)).rounded()
 
-        var extra: [NSTextBlock] = []
-        var beforeSpacing = before
-        if level <= 2 {
-            // H1 / H2 下方一条细分隔线（NSTextBlock 下边框）
-            let rule = fullWidthBlock()
-            rule.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)
-            rule.setBorderColor(Self.borderColor, for: .maxY)
-            rule.setWidth(bodySize * 0.3, type: .absoluteValueType, for: .padding, edge: .maxY)
-            rule.setWidth(before, type: .absoluteValueType, for: .margin, edge: .minY)
-            rule.setWidth(bodySize * 0.5, type: .absoluteValueType, for: .margin, edge: .maxY)
-            extra = [rule]
-            beforeSpacing = 0
-        }
-
+        // 标题下方不画分隔线（D-015）；分隔线只来自源码里的 `---`
         state.headingOffsets.append(state.out.length)
-        emit(content, paragraph: paragraphStyle(ctx: ctx, lineHeight: 1.15, before: beforeSpacing,
-                                                after: level <= 2 ? 0 : bodySize * 0.35,
-                                                extraBlocks: extra),
+        emit(content, paragraph: paragraphStyle(ctx: ctx, lineHeight: 1.15, before: before,
+                                                after: bodySize * (level <= 2 ? 0.6 : 0.35)),
              into: &state)
     }
 

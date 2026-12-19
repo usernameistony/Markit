@@ -43,6 +43,20 @@ struct ReaderRendererTests {
         #expect(found[1] == (1, true))
     }
 
+    @Test("标题下方不画分隔线（D-015），`---` 仍画")
+    func headingsHaveNoRule() {
+        let doc = render("# 一级\n\n## 二级\n\n### 三级\n\n正文\n\n---\n\n后文\n")
+        for title in ["一级", "二级", "三级"] {
+            #expect(paragraphStyle(doc, containing: title)?.textBlocks.isEmpty == true, "\(title)")
+        }
+        var ruleBlocks = 0
+        doc.text.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: doc.text.length)) { v, _, _ in
+            if let style = v as? NSParagraphStyle,
+               style.textBlocks.contains(where: { $0.width(for: .border, edge: .maxY) > 0 }) { ruleBlocks += 1 }
+        }
+        #expect(ruleBlocks == 1)
+    }
+
     @Test("代码块放进带底色的 NSTextBlock，使用等宽字体")
     func codeBlock() {
         let doc = render("```swift\nlet answer = 42\n```\n")
