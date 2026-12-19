@@ -16,6 +16,8 @@ public struct NativeReaderView: View {
     @AppStorage(PrefKey.lineHeight) private var lineHeight = Double(ReaderStyle.default.lineHeight)
     @AppStorage(PrefKey.contentWidth) private var contentWidth = Double(ReaderStyle.default.contentWidth)
     @AppStorage(PrefKey.fontFamily) private var fontFamily = ReaderStyle.default.fontFamily.rawValue
+    /// 正在看大图的图片（2.1.10）
+    @State private var zoomed: ZoomedImage?
 
     public init(
         parsedDoc: ParsedDocument,
@@ -45,12 +47,30 @@ public struct NativeReaderView: View {
             baseURL: baseURL,
             targetScrollId: $targetScrollId,
             activeHeadingId: $activeHeadingId,
-            onToggleTask: onToggleTask
+            onToggleTask: onToggleTask,
+            onShowImage: { [$zoomed] image, alt in
+                Self.animate { $zoomed.wrappedValue = ZoomedImage(image: image, alt: alt) }
+            }
         )
         .overlay {
             if parsedDoc.blocks.isEmpty { emptyState }
         }
+        .overlay {
+            if let zoomed {
+                ImageLightbox(zoomed: zoomed) { Self.animate { self.zoomed = nil } }
+                    .transition(.opacity)
+            }
+        }
         .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    /// 「减少动态效果」时不做淡入淡出
+    private static func animate(_ change: () -> Void) {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            change()
+        } else {
+            withAnimation(.easeOut(duration: 0.15), change)
+        }
     }
 
     private var emptyState: some View {
@@ -76,6 +96,8 @@ struct ReaderTextRepresentable: NSViewRepresentable {
     @Binding var targetScrollId: String?
     @Binding var activeHeadingId: String?
     let onToggleTask: @Sendable (Int, Bool) -> Void
+    /// 点了图片：看大图（2.1.10）
+    var onShowImage: ((NSImage, String) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -97,6 +119,7 @@ struct ReaderTextRepresentable: NSViewRepresentable {
         textView.onToggleTask = { line, checked in c.parent?.onToggleTask(line, checked) }
         textView.onPlainClick = { [weak c] point in c?.plainClick(at: point) }
         textView.onToggleDetails = { [weak c] key in c?.toggleDetails(key) }
+        textView.onShowImage = { [weak c] image, alt in c?.parent?.onShowImage?(image, alt) }
 
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(c, selector: #selector(Coordinator.boundsChanged(_:)),
@@ -170,7 +193,8 @@ struct ReaderTextRepresentable: NSViewRepresentable {
             let origin = scrollView?.contentView.bounds.origin ?? .zero
             let selection = textView.selectedRanges
             textView.contentWidth = style.contentWidth
-            let renderer = ReaderRenderer(style: style, baseURL: baseURL, imageProvider: RemoteImageCache.shared)
+            var renderer = ReaderRenderer(style: style, baseURL: baseURL, imageProvider: RemoteImageCache.shared)
+            renderer.interactiveImages = true
             textView.pieces.update(to: blocks, renderer: renderer, storage: storage, force: rerenderAll)
             if styleChanged { textView.updateInsets() }
             let length = textView.string.utf16.count
@@ -276,7 +300,8 @@ struct ReaderTextRepresentable: NSViewRepresentable {
         @objc func reloadImages(_ note: Notification) {
             guard let textView, let storage = textView.textStorage, let style = lastStyle else { return }
             let origin = scrollView?.contentView.bounds.origin ?? .zero
-            let renderer = ReaderRenderer(style: style, baseURL: lastBaseURL, imageProvider: RemoteImageCache.shared)
+            var renderer = ReaderRenderer(style: style, baseURL: lastBaseURL, imageProvider: RemoteImageCache.shared)
+            renderer.interactiveImages = true
             guard textView.pieces.rerender(where: \.containsImage, renderer: renderer, storage: storage) > 0 else { return }
             if let scrollView {
                 scrollView.contentView.scroll(to: origin)
@@ -398,6 +423,8 @@ final class ReaderTextView: NSTextView {
     var onPlainClick: ((NSPoint) -> Void)?
     /// 点了 `<details>` 的摘要行
     var onToggleDetails: ((String) -> Void)?
+    /// 点了图片（不在链接里）：参数是原图和 alt 文字
+    var onShowImage: ((NSImage, String) -> Void)?
     /// 阅读区按块增量更新的记录；打印、Quick Look 直接整段设置文本，不用它
     let pieces = ReaderPieces()
     /// 版心宽度；视图更宽时左右留白居中
@@ -489,12 +516,31 @@ final class ReaderTextView: NSTextView {
             onToggleDetails?(key)
             return
         }
+        if let onShowImage, event.clickCount == 1, let (image, alt) = zoomableImage(at: point) {
+            onShowImage(image, alt)
+            return
+        }
         super.mouseDown(with: event)  // 文本视图在这里跟踪拖动，松开鼠标才返回
         guard let onPlainClick, event.clickCount == 1, selectedRange().length == 0,
               let storage = textStorage else { return }
         let index = characterIndexForInsertion(at: point)
         if index < storage.length, storage.attribute(.link, at: index, effectiveRange: nil) != nil { return }
         onPlainClick(point)
+    }
+
+    /// 点在图片上（不在链接里）时返回原图和 alt 文字
+    func zoomableImage(at point: NSPoint) -> (NSImage, String)? {
+        guard let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return nil }
+        let local = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = layoutManager.glyphIndex(for: local, in: textContainer)
+        let charIndex = layoutManager.characterIndexForGlyph(at: glyph)
+        guard charIndex < storage.length,
+              let attachment = storage.attribute(.attachment, at: charIndex, effectiveRange: nil) as? FittingImageAttachment,
+              let image = attachment.image,
+              storage.attribute(.link, at: charIndex, effectiveRange: nil) == nil else { return nil }
+        let rect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
+        guard rect.contains(local) else { return nil }
+        return (image, storage.attribute(.toolTip, at: charIndex, effectiveRange: nil) as? String ?? "")
     }
 
     /// 点在 `<details>` 摘要行的文字上时返回它的 key

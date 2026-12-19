@@ -45,6 +45,8 @@ public struct ReaderRenderer {
     public let style: ReaderStyle
     public let baseURL: URL?
     public weak var imageProvider: (any ReaderImageProvider)?
+    /// 图片可点开看大图（2.1.10）：给图片加手形光标。只有 App 的阅读区打开；Quick Look、打印不打开
+    public var interactiveImages = false
 
     public init(style: ReaderStyle, baseURL: URL? = nil, imageProvider: (any ReaderImageProvider)? = nil) {
         self.style = style
@@ -621,7 +623,11 @@ public struct ReaderRenderer {
         }
         let range = NSRange(location: 0, length: content.length)
         if !inline.alt.isEmpty { content.addAttribute(.toolTip, value: inline.alt, range: range) }
-        if let link { content.addAttribute(.link, value: link, range: range) }
+        if let link {
+            content.addAttribute(.link, value: link, range: range)
+        } else if image != nil, interactiveImages {
+            content.addAttribute(.cursor, value: NSCursor.pointingHand, range: range)
+        }
         return content
     }
 
@@ -634,6 +640,9 @@ public struct ReaderRenderer {
             let content = NSMutableAttributedString(attachment: attachment)
             if !alt.isEmpty {
                 content.addAttribute(.toolTip, value: alt, range: NSRange(location: 0, length: content.length))
+            }
+            if interactiveImages {
+                content.addAttribute(.cursor, value: NSCursor.pointingHand, range: NSRange(location: 0, length: content.length))
             }
             emit(content, paragraph: para, into: &state)
             if !alt.isEmpty {
